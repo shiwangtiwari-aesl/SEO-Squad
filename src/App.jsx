@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './AuthContext';
-import TEAM, { getMember, getManager, getMembers } from './team';
+import TEAM, { getMember, getMemberByEmail, getManager, getMembers } from './team';
 import {
   subscribeTasks, addTask, updateTask, deleteTask,
   subscribeMeetings, addMeeting, deleteMeeting,

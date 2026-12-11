@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { signInWithPopup, signInWithEmailAndPassword, GoogleAuthProvider, signOut, onAuthStateChanged, updatePassword } from 'firebase/auth';
 import { auth } from './firebase';
-import TEAM from './team';
+import TEAM, { getMemberByEmail } from './team';
 
 const AuthContext = createContext(null);
 const googleProvider = new GoogleAuthProvider();
@@ -17,16 +17,18 @@ export function AuthProvider({ children }) {
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       if (firebaseUser) {
         setUser(firebaseUser);
-        // Match by email from hardcoded team list
-        const member = TEAM.find(m => m.email === firebaseUser.email);
+        // Match by email — case-insensitive
+        const member = getMemberByEmail(firebaseUser.email);
         if (member) {
+          // Found in team list — use the team ID (e.g., 'inderjeet'), NOT the Firebase UID
           setTeamMember(member);
-        } else if (firebaseUser.email && firebaseUser.email.endsWith('@aesl.in')) {
-          // Any @aesl.in user not in the hardcoded list — create profile dynamically
+        } else if (firebaseUser.email && firebaseUser.email.toLowerCase().endsWith('@aesl.in')) {
+          // Any @aesl.in user not in the team list — create a stable ID from their email
+          const emailPrefix = firebaseUser.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
           const name = firebaseUser.displayName || firebaseUser.email.split('@')[0];
           const initials = name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
           setTeamMember({
-            id: firebaseUser.uid,
+            id: emailPrefix, // stable, readable ID like 'inderjeetsharma' — NOT Firebase UID
             name: name,
             short: initials,
             color: '#5856d6',
@@ -49,7 +51,7 @@ export function AuthProvider({ children }) {
   const loginWithGoogle = async () => {
     const result = await signInWithPopup(auth, googleProvider);
     // Double-check domain after sign-in
-    if (!result.user.email.endsWith('@aesl.in')) {
+    if (!result.user.email.toLowerCase().endsWith('@aesl.in')) {
       await signOut(auth);
       throw new Error('Only @aesl.in accounts are allowed.');
     }
