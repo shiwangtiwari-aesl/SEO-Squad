@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 import { initNotifications, setBadge, requestNotifPermission, showBrowserNotif, playNotifSound } from './notifications';
-import TEAM, { getMember, getMemberByEmail, getManager, getMembers, getDisplayName, needsApproval, getApprovers, generateTaskId, getAutoStatus, isSunday, isSaturday, isHoliday, HOLIDAYS } from './team';
+import TEAM, { getMember, getMemberByEmail, getManager, getMembers, getDisplayName, needsApproval, isNegotiable, canOverrideETA, getApprovers, generateTaskId, getAutoStatus, isSunday, isSaturday, isHoliday, HOLIDAYS, canManage } from './team';
 import {
   subscribeTasks, addTask, updateTask, deleteTask, addTaskHistory, subscribeTaskHistory, addTaskComment, subscribeTaskComments,
   subscribeMeetings, addMeeting, deleteMeeting,
@@ -82,7 +82,7 @@ export default function App() {
   const [hasCopied, setHasCopied] = useState(false);
 
   const me = teamMember;
-  const isManager = me?.level === 'manager';
+  const isManager = canManage(me); // manager or assistant manager
   const isSenior = me?.level === 'senior';
 
   const toast = useCallback((msg) => {
@@ -172,8 +172,8 @@ export default function App() {
       `📋 *${t.taskId || 'Task'}*`,
       `*${t.title}*`,
       t.desc ? `\n${t.desc}` : '',
-      `\n👤 Assigned to: ${assignees.map(a => getDisplayName(a, nicknames)).join(', ')}`,
-      `📝 Created by: ${getDisplayName(creator, nicknames)}`,
+      `\n👤 Assigned to: ${assignees.map(a => a.name).join(', ')}`,
+      `📝 Created by: ${creator?.name || 'Unknown'}`,
       `📊 Status: ${S_LABEL[t.status] || t.status}`,
       `⚡ Priority: ${t.priority}`,
       t.deadline ? `📅 Deadline: ${t.deadline}` : '',
@@ -226,7 +226,7 @@ export default function App() {
           <div ref={userMenuRef} style={{ position: 'relative' }}>
             <div className="user-pill" onClick={(e) => { e.stopPropagation(); setShowUserMenu(!showUserMenu); }}>
               <span className="avatar" style={{ background: me.color }}>{me.short}</span>
-              <span>{getDisplayName(me, nicknames)}</span>
+              <span>{me.name.split(' ')[0]}</span>
             </div>
             {showUserMenu && (
               <div className="user-menu">
@@ -355,18 +355,18 @@ function DashboardPage({ tasks, attendance, settings, nicknames, approvals, me, 
               <div className="card" key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{task?.title || 'Task'}</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{getDisplayName(requester, nicknames)} wants to assign this task</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{requester?.name?.split(' ')[0] || 'Someone'} wants to assign this task</div>
                 </div>
                 <button className="btn btn-sm btn-primary" onClick={async () => {
                   await resolveApproval(a.id, 'approved', me.id);
                   if (task) await updateTask(task.id, { status: 'todo', approvalStatus: 'approved' });
-                  await addNotification(`Task "${task?.title}" approved by ${getDisplayName(me, nicknames)}`, [a.requestedBy, ...(task?.assignees || [])]);
+                  await addNotification(`Task "${task?.title}" approved by ${me.name.split(' ')[0]}`, [a.requestedBy, ...(task?.assignees || [])]);
                   toast('Approved');
                 }}><span className="icon icon-sm"><IconCheck /></span> Approve</button>
                 <button className="btn btn-sm btn-danger" onClick={async () => {
                   await resolveApproval(a.id, 'rejected', me.id);
                   if (task) await updateTask(task.id, { status: 'rejected', approvalStatus: 'rejected' });
-                  await addNotification(`Task "${task?.title}" rejected by ${getDisplayName(me, nicknames)}`, [a.requestedBy]);
+                  await addNotification(`Task "${task?.title}" rejected by ${me.name.split(' ')[0]}`, [a.requestedBy]);
                   toast('Rejected');
                 }}><span className="icon icon-sm"><IconX /></span> Reject</button>
               </div>
@@ -391,7 +391,7 @@ function DashboardPage({ tasks, attendance, settings, nicknames, approvals, me, 
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 600, fontSize: '0.88rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                {assignees.map(a => getDisplayName(a, nicknames)).join(', ')} · Updated {timeAgo(t.updatedAt)}
+                {assignees.map(a => a.name.split(' ')[0]).join(', ')} · Updated {timeAgo(t.updatedAt)}
               </div>
             </div>
             <span className={`chip ${statusChip(t.status)}`}>{S_LABEL[t.status]}</span>
@@ -420,7 +420,7 @@ function TaskCard({ task: t, nicknames, onClick }) {
       <div className="task-meta">
         <span className="task-meta-item">
           {assignees.slice(0, 3).map(a => <span key={a.id} className="avatar" style={{ background: a.color, width: 18, height: 18, fontSize: '0.5rem', marginRight: -4 }}>{a.short}</span>)}
-          <span style={{ marginLeft: 6 }}>{assignees.map(a => getDisplayName(a, nicknames)).join(', ')}</span>
+          <span style={{ marginLeft: 6 }}>{assignees.map(a => a.name.split(' ')[0]).join(', ')}</span>
         </span>
         {t.deadline && <span className="task-meta-item"><span className="icon icon-sm"><IconCalendar /></span>{t.deadline}</span>}
         {t.expectedTime && <span className="task-meta-item"><span className="icon icon-sm"><IconClock /></span>{t.expectedTime}</span>}
@@ -513,7 +513,7 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
         if (changes.length > 0) {
           await addTaskHistory(task.id, { editedBy: me.id, changes });
         }
-        await addNotification(`Task "${title}" updated by ${getDisplayName(me, nicknames)}`, [...assignees, task.createdBy]);
+        await addNotification(`Task "${title}" updated by ${me.name.split(' ')[0]}`, [...assignees, task.createdBy]);
         toast('Task updated');
       } else {
         const taskId = generateTaskId();
@@ -524,11 +524,11 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
 
         if (requiresApproval) {
           await createApproval({ taskFirebaseId: newTaskId, taskId, requestedBy: me.id, assignees });
-          const approverNames = getApprovers(me.id).map(id => getDisplayName(getMember(id), nicknames)).join(', ');
+          const approverNames = getApprovers(me.id).map(id => getMember(id)?.name.split(' ')[0]).join(', ');
           await addNotification(`Task "${title}" needs approval from ${approverNames}`, getApprovers(me.id));
           toast('Task created — waiting for approval');
         } else {
-          const names = assignees.map(id => getDisplayName(getMember(id), nicknames)).join(', ');
+          const names = assignees.map(id => getMember(id)?.name.split(' ')[0]).join(', ');
           await addNotification(`New task "${title}" assigned to ${names}`, assignees);
           toast(`Task assigned to ${names}`);
         }
@@ -553,15 +553,77 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
           </div>
           <div className="modal-row">
             <div className="form-group"><label>Priority</label><select className="form-input" value={priority} onChange={e => setPriority(e.target.value)}><option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option></select></div>
-            <div className="form-group"><label>Expected Time</label><select className="form-input" value={expectedTime} onChange={e => setExpectedTime(e.target.value)}><option value="">-</option><option value="1h">1 Hour</option><option value="3h">3 Hours</option><option value="1d">1 Day</option><option value="3d">3 Days</option><option value="1w">1 Week</option><option value="2w">2 Weeks</option></select></div>
+            <div className="form-group"><label>Deadline</label><input className="form-input" type="date" value={deadline} onChange={e => setDeadline(e.target.value)} /></div>
           </div>
-          <div className="form-group"><label>Deadline</label><input className="form-input" type="date" value={deadline} onChange={e => setDeadline(e.target.value)} /></div>
           <div className="form-group"><label>Link</label><input className="form-input" type="url" value={link} onChange={e => setLink(e.target.value)} placeholder="https://..." /></div>
           <div className="form-group"><label>Email Thread</label><input className="form-input" type="url" value={emailLink} onChange={e => setEmailLink(e.target.value)} placeholder="https://mail.google.com/..." /></div>
           <div className="form-group"><label>Attachments</label><input className="form-input" type="file" multiple accept="image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.pdf,.gif,.webp" onChange={e => setFiles(e.target.files)} /></div>
           <div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button></div>
         </form>
       </div>
+    </div>
+  );
+}
+
+// ===== @MENTION INPUT =====
+function MentionInput({ value, onChange, placeholder }) {
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const inputRef = useRef(null);
+
+  const handleChange = (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart;
+    onChange(val);
+    setCursorPos(pos);
+
+    // Check if user just typed @
+    const beforeCursor = val.substring(0, pos);
+    const atMatch = beforeCursor.match(/@(\w*)$/);
+    if (atMatch) {
+      setFilter(atMatch[1].toLowerCase());
+      setShowSuggestions(true);
+    } else {
+      setShowSuggestions(false);
+    }
+  };
+
+  const insertMention = (member) => {
+    const beforeCursor = value.substring(0, cursorPos);
+    const atMatch = beforeCursor.match(/@(\w*)$/);
+    if (atMatch) {
+      const start = cursorPos - atMatch[0].length;
+      const newVal = value.substring(0, start) + '@' + member.name.split(' ')[0] + ' ' + value.substring(cursorPos);
+      onChange(newVal);
+    }
+    setShowSuggestions(false);
+    inputRef.current?.focus();
+  };
+
+  const filtered = TEAM.filter(m => m.name.toLowerCase().includes(filter) || m.id.includes(filter));
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <textarea ref={inputRef} className="form-input" value={value} onChange={handleChange} placeholder={placeholder} style={{ minHeight: 50, resize: 'vertical' }} />
+      {showSuggestions && filtered.length > 0 && (
+        <div style={{
+          position: 'absolute', bottom: '100%', left: 0, right: 0, background: 'var(--bg-card)',
+          border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', boxShadow: 'var(--shadow-lg)',
+          maxHeight: 180, overflowY: 'auto', zIndex: 10,
+        }}>
+          {filtered.map(m => (
+            <button key={m.id} onClick={() => insertMention(m)} style={{
+              width: '100%', padding: '8px 12px', border: 'none', background: 'none', textAlign: 'left',
+              display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontFamily: 'var(--font)',
+              fontSize: '0.85rem', color: 'var(--text)',
+            }} onMouseOver={e => e.currentTarget.style.background = 'var(--bg-hover)'} onMouseOut={e => e.currentTarget.style.background = 'none'}>
+              <span className="avatar" style={{ background: m.color, width: 24, height: 24, fontSize: '0.6rem' }}>{m.short}</span>
+              {m.name}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -607,10 +669,10 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
       await addTaskHistory(t.id, { editedBy: me.id, changes: [`Status: ${S_LABEL[t.status]} → ${S_LABEL[status]}`] });
       const unique = [...new Set(notifUsers)];
       if (status === 'done') {
-        await addNotification(`"${t.title}" marked Done by ${getDisplayName(me, nicknames)}`, unique);
+        await addNotification(`"${t.title}" marked Done by ${me.name.split(' ')[0]}`, unique);
         toast(`"${t.title}" completed!`);
       } else {
-        await addNotification(`"${t.title}" → ${S_LABEL[status]} by ${getDisplayName(me, nicknames)}`, unique);
+        await addNotification(`"${t.title}" → ${S_LABEL[status]} by ${me.name.split(' ')[0]}`, unique);
         toast('Status updated');
       }
       setComment('');
@@ -660,7 +722,7 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
 
         <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 14 }}>
           <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Deadline</div><div style={{ fontSize: '0.88rem', color: over ? 'var(--red)' : undefined, fontWeight: over ? 600 : undefined }}>{t.deadline || 'Not set'}</div></div>
-          <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Expected</div><div style={{ fontSize: '0.88rem' }}>{t.expectedTime || '-'}</div></div>
+          <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>ETA</div><div style={{ fontSize: '0.88rem' }}>{t.eta || t.expectedTime || '-'}</div></div>
           <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Priority</div><div style={{ fontSize: '0.88rem', textTransform: 'capitalize' }}>{t.priority}</div></div>
         </div>
 
@@ -676,7 +738,7 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
               return <div key={c.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-light)', fontSize: '0.85rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 2 }}>
                   <span className="avatar" style={{ background: author?.color || '#999', width: 18, height: 18, fontSize: '0.5rem' }}>{author?.short || '?'}</span>
-                  <span style={{ fontWeight: 600, fontSize: '0.78rem' }}>{getDisplayName(author, nicknames)}</span>
+                  <span style={{ fontWeight: 600, fontSize: '0.78rem' }}>{author?.name?.split(' ')[0] || 'Unknown'}</span>
                   <span style={{ fontSize: '0.68rem', color: 'var(--text-tertiary)' }}>{timeAgo(c.timestamp)}</span>
                   {c.status && <span className={`chip ${statusChip(c.status)}`} style={{ fontSize: '0.6rem' }}>{S_LABEL[c.status]}</span>}
                 </div>
@@ -696,7 +758,7 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
               {history.map(h => {
                 const editor = getMember(h.editedBy);
                 return <div key={h.id} style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', padding: '4px 0', borderBottom: '1px solid var(--border-light)' }}>
-                  <span style={{ fontWeight: 600 }}>{getDisplayName(editor, nicknames)}</span> · {timeAgo(h.timestamp)}
+                  <span style={{ fontWeight: 600 }}>{editor?.name?.split(' ')[0] || 'Unknown'}</span> · {timeAgo(h.timestamp)}
                   {(h.changes || []).map((c, i) => <div key={i} style={{ fontSize: '0.72rem', marginLeft: 8 }}>{c}</div>)}
                 </div>;
               })}
@@ -705,12 +767,63 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
           {showHistory && history.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--text-tertiary)', marginTop: 4 }}>No edit history</div>}
         </div>
 
+        {/* ETA — assignee sets their own ETA. Seniors can override if assigner is not manager. Execs cannot override. */}
+        {((t.assignees || [t.assignee]).includes(me.id) || canOverrideETA(me.id, t.createdBy)) && (
+          <div style={{ marginTop: 14 }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>My ETA</div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <select className="form-input" style={{ width: 'auto', fontSize: '0.82rem' }} defaultValue={t.eta || ''} onChange={async (e) => {
+                await updateTask(t.id, { eta: e.target.value });
+                await addTaskHistory(t.id, { editedBy: me.id, changes: [`ETA set to ${e.target.value}`] });
+                toast('ETA updated');
+              }}>
+                <option value="">Set ETA...</option>
+                <option value="1h">1 Hour</option><option value="3h">3 Hours</option><option value="5h">5 Hours</option>
+                <option value="1d">1 Day</option><option value="2d">2 Days</option><option value="3d">3 Days</option><option value="5d">5 Days</option>
+                <option value="1w">1 Week</option><option value="2w">2 Weeks</option>
+              </select>
+              {t.eta && <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Current: {t.eta}</span>}
+            </div>
+          </div>
+        )}
+
+        {/* Reassign to additional people */}
+        {canEdit && (
+          <div style={{ marginTop: 14 }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Add Assignee</div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <select className="form-input" style={{ width: 'auto', fontSize: '0.82rem' }} defaultValue="" onChange={async (e) => {
+                const newId = e.target.value;
+                if (!newId) return;
+                const current = t.assignees || [t.assignee];
+                if (current.includes(newId)) { toast('Already assigned'); e.target.value = ''; return; }
+                const updated = [...current, newId];
+                const approval = needsApproval(me.id, newId);
+                if (approval) {
+                  await updateTask(t.id, { assignees: updated });
+                  await createApproval({ taskFirebaseId: t.id, taskId: t.taskId, requestedBy: me.id, assignees: [newId] });
+                  toast('Added — waiting for approval');
+                } else {
+                  await updateTask(t.id, { assignees: updated });
+                  toast(`${getMember(newId)?.name.split(' ')[0]} added to task`);
+                }
+                await addTaskHistory(t.id, { editedBy: me.id, changes: [`Added ${getMember(newId)?.name} to assignees`] });
+                await addNotification(`${me.name.split(' ')[0]} added ${getMember(newId)?.name.split(' ')[0]} to "${t.title}"`, [newId, ...current, t.createdBy]);
+                e.target.value = '';
+              }}>
+                <option value="">Add person...</option>
+                {TEAM.filter(m => !(t.assignees || [t.assignee]).includes(m.id)).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+            </div>
+          </div>
+        )}
+
         {/* Status update + comment */}
         {canEdit && t.status !== 'pending-approval' && (
           <div style={{ marginTop: 18, borderTop: '1px solid var(--border-light)', paddingTop: 14 }}>
             <div className="form-group">
-              <label>Add comment (use @name to tag someone)</label>
-              <textarea className="form-input" value={comment} onChange={e => setComment(e.target.value)} placeholder="Optional comment..." style={{ minHeight: 50, resize: 'vertical' }} />
+              <label>Add comment</label>
+              <MentionInput value={comment} onChange={setComment} placeholder="Optional comment... type @ to tag someone" />
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               <select className="form-input" style={{ width: 'auto' }} value={status} onChange={e => setStatus(e.target.value)}>
@@ -764,7 +877,7 @@ function CalendarPage({ attendance, meetings, nicknames, me, isManager, onAttMod
               return (
                 <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', background: 'var(--bg-card)', border: '1px solid var(--border-light)', borderRadius: 16, fontSize: '0.78rem' }}>
                   <span className="avatar" style={{ background: m.color, width: 20, height: 20, fontSize: '0.5rem' }}>{m.short}</span>
-                  {getDisplayName(m, nicknames)} <span className={`chip ${cls}`} style={{ fontSize: '0.65rem' }}>{lbl}</span>
+                  {m.name.split(' ')[0]} <span className={`chip ${cls}`} style={{ fontSize: '0.65rem' }}>{lbl}</span>
                 </div>
               );
             })}
@@ -837,7 +950,7 @@ function OrgChart({ manager, members, attendance, today, selected, onSelect, nic
       <div style={{ display: 'flex', justifyContent: 'center' }}>
         <div className={`org-card mgr-card${selected === manager.id ? ' active' : ''}`} onClick={() => onSelect(manager.id)}>
           <span className="avatar avatar-lg" style={{ background: manager.color }}>{manager.short}</span>
-          <div className="node-name">{getDisplayName(manager, nicknames)}</div>
+          <div className="node-name">{manager.name.split(' ')[0]}</div>
         </div>
       </div>
       <svg className="org-chart-svg" viewBox={`0 0 ${n * 100} 60`} preserveAspectRatio="none" style={{ height: 48 }}>
@@ -853,7 +966,7 @@ function OrgChart({ manager, members, attendance, today, selected, onSelect, nic
           return (
             <div className={`org-card${selected === m.id ? ' active' : ''}`} key={m.id} onClick={() => onSelect(m.id)}>
               <span className="avatar" style={{ background: m.color }}>{m.short}</span>
-              <div className="node-name">{getDisplayName(m, nicknames)}</div>
+              <div className="node-name">{m.name.split(' ')[0]}</div>
               <div className="node-status">{s}</div>
             </div>
           );
@@ -911,6 +1024,40 @@ function TeamPage({ tasks, attendance, nicknames, approvals, me, isManager, isSe
   );
 }
 
+// ===== EMOJI PICKER =====
+const EMOJI_LIST = ['😀','😂','😍','🤔','👍','👏','🎉','🔥','💯','✅','❌','⚡','🚀','💪','❤️','😎','🤝','📌','🎯','👀','⏰','📝','🙏','😅','🫡','💀','🥳','😤','🤷','👋'];
+function EmojiButton({ onSelect }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('click', handler);
+    return () => document.removeEventListener('click', handler);
+  }, []);
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(!open); }} style={{
+        width: 36, height: 36, borderRadius: '50%', border: '1px solid var(--border)', background: 'var(--bg-card)',
+        cursor: 'pointer', fontSize: '1.1rem', display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>😀</button>
+      {open && (
+        <div style={{
+          position: 'absolute', bottom: '100%', left: 0, background: 'var(--bg-card)', border: '1px solid var(--border)',
+          borderRadius: 'var(--radius)', boxShadow: 'var(--shadow-lg)', padding: 8, display: 'grid',
+          gridTemplateColumns: 'repeat(6, 1fr)', gap: 4, width: 220, zIndex: 10, marginBottom: 4,
+        }}>
+          {EMOJI_LIST.map(e => (
+            <button key={e} type="button" onClick={() => { onSelect(e); setOpen(false); }} style={{
+              border: 'none', background: 'none', fontSize: '1.2rem', cursor: 'pointer', padding: 4,
+              borderRadius: 6, transition: 'background 0.1s',
+            }} onMouseOver={ev => ev.currentTarget.style.background = 'var(--bg-hover)'} onMouseOut={ev => ev.currentTarget.style.background = 'none'}>{e}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ===== CHAT PAGE =====
 function ChatPage({ messages, me, nicknames, toast }) {
   const [text, setText] = useState('');
@@ -958,7 +1105,8 @@ function ChatPage({ messages, me, nicknames, toast }) {
         })}
         <div ref={bottomRef} />
       </div>
-      <form onSubmit={handleSend} style={{ display: 'flex', gap: 8, padding: '8px 0', borderTop: '1px solid var(--border-light)', background: 'var(--bg)' }}>
+      <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, padding: '8px 0', borderTop: '1px solid var(--border-light)', background: 'var(--bg)', alignItems: 'center' }}>
+        <EmojiButton onSelect={(emoji) => setText(prev => prev + emoji)} />
         <input
           value={text} onChange={e => setText(e.target.value)}
           placeholder="Type a message..."
@@ -985,7 +1133,7 @@ function AttendanceModal({ me, onClose, toast }) {
   const [date, setDate] = useState(todayStr()); const [status, setStatus] = useState('wfo'); const [saving, setSaving] = useState(false);
   const labels = { wfo: 'Work From Office', wfh: 'Work From Home', leave: 'On Leave' };
   const auto = getAutoStatus(date);
-  const handleSubmit = async (e) => { e.preventDefault(); if (auto) { toast(`${date} is automatically ${auto.label}`); onClose(); return; } setSaving(true); await setAttendance(me.id, date, status); await addNotification(`${getDisplayName(me, {})} → ${labels[status]} (${date})`, []); toast(`Status: ${labels[status]}`); setSaving(false); onClose(); };
+  const handleSubmit = async (e) => { e.preventDefault(); if (auto) { toast(`${date} is automatically ${auto.label}`); onClose(); return; } setSaving(true); await setAttendance(me.id, date, status); await addNotification(`${me.name.split(' ')[0]} → ${labels[status]} (${date})`, []); toast(`Status: ${labels[status]}`); setSaving(false); onClose(); };
   return <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}><div className="modal"><div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="icon"><IconCalendar /></span> Update Status</div>{auto && <div style={{ padding: '8px 12px', background: 'var(--accent-bg)', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', marginBottom: 12 }}>{date} is {auto.label} — no update needed</div>}<form onSubmit={handleSubmit}><div className="form-group"><label>Date</label><input className="form-input" type="date" value={date} onChange={e => setDate(e.target.value)} required /></div>{!auto && <div className="form-group"><label>Status</label><select className="form-input" value={status} onChange={e => setStatus(e.target.value)}><option value="wfo">Work From Office</option><option value="wfh">Work From Home</option><option value="leave">On Leave</option></select></div>}<div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Updating...' : 'Update'}</button></div></form></div></div>;
 }
 
