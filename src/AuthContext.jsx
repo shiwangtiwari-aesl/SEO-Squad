@@ -5,7 +5,6 @@ import TEAM, { getMemberByEmail } from './team';
 
 const AuthContext = createContext(null);
 const googleProvider = new GoogleAuthProvider();
-// Restrict Google sign-in to aesl.in domain only
 googleProvider.setCustomParameters({ hd: 'aesl.in' });
 
 export function AuthProvider({ children }) {
@@ -14,29 +13,18 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
-      if (firebaseUser) {
-        setUser(firebaseUser);
-        // Match by email — case-insensitive
-        const member = getMemberByEmail(firebaseUser.email);
+    const unsub = onAuthStateChanged(auth, (fu) => {
+      if (fu) {
+        setUser(fu);
+        const member = getMemberByEmail(fu.email);
         if (member) {
-          // Found in team list — use the team ID (e.g., 'inderjeet'), NOT the Firebase UID
           setTeamMember(member);
-        } else if (firebaseUser.email && firebaseUser.email.toLowerCase().endsWith('@aesl.in')) {
-          // Any @aesl.in user not in the team list — create a stable ID from their email
-          const emailPrefix = firebaseUser.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
-          const name = firebaseUser.displayName || firebaseUser.email.split('@')[0];
+        } else if (fu.email && fu.email.toLowerCase().endsWith('@aesl.in')) {
+          const emailPrefix = fu.email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+          const name = fu.displayName || fu.email.split('@')[0];
           const initials = name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
-          setTeamMember({
-            id: emailPrefix, // stable, readable ID like 'inderjeetsharma' — NOT Firebase UID
-            name: name,
-            short: initials,
-            color: '#5856d6',
-            email: firebaseUser.email,
-            isManager: false,
-          });
+          setTeamMember({ id: emailPrefix, name, short: initials, color: '#5856d6', email: fu.email, level: 'exec', nickname: '' });
         } else {
-          // Not an aesl.in email — deny access
           setTeamMember(null);
         }
       } else {
@@ -50,7 +38,6 @@ export function AuthProvider({ children }) {
 
   const loginWithGoogle = async () => {
     const result = await signInWithPopup(auth, googleProvider);
-    // Double-check domain after sign-in
     if (!result.user.email.toLowerCase().endsWith('@aesl.in')) {
       await signOut(auth);
       throw new Error('Only @aesl.in accounts are allowed.');
@@ -59,18 +46,13 @@ export function AuthProvider({ children }) {
   };
 
   const loginWithEmail = async (email, password) => {
-    const cred = await signInWithEmailAndPassword(auth, email, password);
-    return cred.user;
+    return (await signInWithEmailAndPassword(auth, email, password)).user;
   };
 
-  const logout = async () => {
-    await signOut(auth);
-  };
+  const logout = () => signOut(auth);
 
   const changePassword = async (newPassword) => {
-    if (user) {
-      await updatePassword(user, newPassword);
-    }
+    if (user) await updatePassword(user, newPassword);
   };
 
   return (

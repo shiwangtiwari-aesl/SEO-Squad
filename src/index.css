@@ -323,6 +323,8 @@ body {
 .cal-tag.wfo { background: var(--green-bg); color: var(--green); }
 .cal-tag.wfh { background: var(--accent-bg); color: var(--accent); }
 .cal-tag.leave { background: var(--red-bg); color: var(--red); }
+.cal-cell.cal-off { background: var(--bg); opacity: 0.5; }
+.cal-cell.cal-holiday { background: var(--red-bg); }
 
 /* Org tree */
 /* Org chart — SVG-based connectors */
