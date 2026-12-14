@@ -9,6 +9,7 @@ import {
   subscribeNotifications, addNotification, markNotifsRead,
   subscribeSettings, updateSettings, subscribeNicknames, setNickname,
   subscribeApprovals, createApproval, resolveApproval,
+  subscribeChat, sendChatMessage,
 } from './db';
 import {
   IconDashboard, IconTasks, IconCalendar, IconUsers, IconBell, IconPlus,
@@ -65,6 +66,7 @@ export default function App() {
   const [settings, setSettings] = useState({});
   const [nicknames, setNicknames] = useState({});
   const [approvals, setApprovals] = useState([]);
+  const [chatMessages, setChatMessages] = useState([]);
   const [toasts, setToasts] = useState([]);
   const [showNotifs, setShowNotifs] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -121,6 +123,7 @@ export default function App() {
       subscribeSettings(setSettings),
       subscribeNicknames(setNicknames),
       subscribeApprovals(setApprovals),
+      subscribeChat(setChatMessages),
     ];
     return () => unsubs.forEach(u => u());
   }, [me?.id]);
@@ -146,6 +149,7 @@ export default function App() {
     { id: 'dash', icon: <IconDashboard />, label: 'Dashboard' },
     { id: 'tasks', icon: <IconTasks />, label: 'Tasks' },
     { id: 'cal', icon: <IconCalendar />, label: 'Calendar' },
+    { id: 'chat', icon: <IconMessage />, label: 'Chat' },
     { id: 'team', icon: <IconUsers />, label: 'Team' },
   ];
 
@@ -239,6 +243,7 @@ export default function App() {
       <div className="main-content">
         {page === 'dash' && <DashboardPage tasks={tasks} attendance={attendance} settings={settings} nicknames={nicknames} approvals={approvals} me={me} isManager={isManager} isSenior={isSenior} onOpenDetail={setDetailModal} toast={toast} onWaModal={() => setWaModal(true)} />}
         {page === 'tasks' && <TasksPage tasks={tasks} me={me} isManager={isManager} nicknames={nicknames} onOpenDetail={setDetailModal} onNewTask={() => setTaskModal({})} onExport={() => setExportModal(true)} hasCopied={hasCopied} onPaste={() => { if (copiedTask) setTaskModal({ ...copiedTask }); }} toast={toast} />}
+        {page === 'chat' && <ChatPage messages={chatMessages} me={me} nicknames={nicknames} toast={toast} />}
         {page === 'cal' && <CalendarPage attendance={attendance} meetings={meetings} nicknames={nicknames} me={me} isManager={isManager} onAttModal={() => setAttModal(true)} onMeetModal={() => setMeetModal(true)} toast={toast} />}
         {page === 'team' && <TeamPage tasks={tasks} attendance={attendance} nicknames={nicknames} approvals={approvals} me={me} isManager={isManager} isSenior={isSenior} onOpenDetail={setDetailModal} toast={toast} />}
       </div>
@@ -293,6 +298,11 @@ function DashboardPage({ tasks, attendance, settings, nicknames, approvals, me, 
 
   return (
     <div>
+      {/* Welcome message */}
+      <div style={{ fontSize: '1.4rem', fontWeight: 700, letterSpacing: '-0.02em', marginBottom: 16 }}>
+        Welcome, {me.name.split(' ')[0]}
+      </div>
+
       <div className="wa-bar" onClick={waLink ? () => window.open(waLink, '_blank') : onWaModal}>
         <span className="icon" style={{ color: 'var(--green)' }}><IconWhatsApp /></span>
         <span>{waLink ? 'Open Team WhatsApp Group' : 'Set WhatsApp Group Link'}</span>
@@ -642,10 +652,10 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
           <div style={{ flex: 1, minWidth: 110 }}>
             <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Assigned To</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {assignees.map(a => <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.85rem' }}><span className="avatar" style={{ background: a.color, width: 20, height: 20, fontSize: '0.5rem' }}>{a.short}</span>{getDisplayName(a, nicknames)}</div>)}
+              {assignees.map(a => <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.85rem' }}><span className="avatar" style={{ background: a.color, width: 20, height: 20, fontSize: '0.5rem' }}>{a.short}</span>{a.name}</div>)}
             </div>
           </div>
-          <div style={{ flex: 1, minWidth: 110 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Created By</div><div style={{ fontSize: '0.88rem' }}>{getDisplayName(cr, nicknames)}</div></div>
+          <div style={{ flex: 1, minWidth: 110 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Created By</div><div style={{ fontSize: '0.88rem' }}>{cr?.name || 'Unknown'}</div></div>
         </div>
 
         <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 14 }}>
@@ -769,16 +779,23 @@ function CalendarPage({ attendance, meetings, nicknames, me, isManager, onAttMod
                 const isT = ds === today;
                 const auto = getAutoStatus(ds);
                 return (
-                  <div className={`cal-cell${isT ? ' today' : ''}${auto?.status === 'off' ? ' cal-off' : ''}${auto?.status === 'holiday' ? ' cal-holiday' : ''}`} key={d}>
+                  <div className={`cal-cell${isT ? ' today' : ''}${auto?.status === 'holiday' ? ' cal-holiday' : ''}`} key={d}>
                     <div className="cal-num">{d}</div>
-                    {auto?.status === 'off' && <span className="cal-tag leave" style={{ fontSize: '0.5rem' }}>OFF</span>}
-                    {auto?.status === 'holiday' && <span className="cal-tag leave" style={{ fontSize: '0.5rem' }}>{auto.label}</span>}
-                    {auto?.status === 'wfh' && <span className="cal-tag wfh" style={{ fontSize: '0.5rem' }}>WFH</span>}
-                    {!auto && TEAM.map(m => {
-                      const s = attendance[`${m.id}_${ds}`];
-                      if (!s) return null;
-                      return <span className={`cal-tag ${s}`} key={m.id}>{m.short}</span>;
-                    })}
+                    {auto?.status === 'holiday' && <span className="cal-tag leave" style={{ fontSize: '0.48rem' }}>{auto.label}</span>}
+                    {auto?.status === 'wfh' && <span className="cal-tag wfh" style={{ fontSize: '0.48rem' }}>WFH</span>}
+                    {!auto && (() => {
+                      const people = TEAM.map(m => ({ m, s: attendance[`${m.id}_${ds}`] })).filter(p => p.s);
+                      return people.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 1, marginTop: 1 }}>
+                        {people.map(({ m, s }) => (
+                          <span key={m.id} title={`${m.name} - ${s === 'wfo' ? 'Office' : s === 'wfh' ? 'WFH' : 'Leave'}`} style={{
+                            width: 14, height: 14, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: '0.4rem', fontWeight: 700, color: '#fff', cursor: 'default',
+                            background: m.color,
+                            border: `2px solid ${s === 'wfo' ? 'var(--green)' : s === 'wfh' ? 'var(--accent)' : 'var(--red)'}`,
+                          }}>{m.short[0]}</span>
+                        ))}
+                      </div>;
+                    })()}
                   </div>
                 );
               })}
@@ -890,6 +907,69 @@ function TeamPage({ tasks, attendance, nicknames, approvals, me, isManager, isSe
           </div>
         );
       })()}
+    </div>
+  );
+}
+
+// ===== CHAT PAGE =====
+function ChatPage({ messages, me, nicknames, toast }) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const bottomRef = useRef(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
+
+  const handleSend = async (e) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setSending(true);
+    await sendChatMessage({ text: text.trim(), userId: me.id, userName: me.name });
+    setText('');
+    setSending(false);
+  };
+
+  // Show messages oldest first
+  const sorted = [...messages].reverse();
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 120px)' }}>
+      <div className="section-head"><span className="section-title">Team Chat</span></div>
+      <div style={{ flex: 1, overflowY: 'auto', padding: '0 0 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {sorted.length === 0 && <div className="empty" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div><span className="icon icon-xl" style={{ color: 'var(--text-tertiary)' }}><IconMessage /></span><p>No messages yet. Say hi!</p></div></div>}
+        {sorted.map(msg => {
+          const isMe = msg.userId === me.id;
+          const author = getMember(msg.userId);
+          return (
+            <div key={msg.id} style={{ display: 'flex', gap: 8, flexDirection: isMe ? 'row-reverse' : 'row', alignItems: 'flex-end' }}>
+              {!isMe && <span className="avatar" title={author?.name} style={{ background: author?.color || '#999', width: 28, height: 28, fontSize: '0.65rem', flexShrink: 0 }}>{author?.short || '?'}</span>}
+              <div style={{
+                maxWidth: '70%', padding: '8px 12px', borderRadius: isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                background: isMe ? 'var(--accent)' : 'var(--bg-card)', color: isMe ? '#fff' : 'var(--text)',
+                border: isMe ? 'none' : '1px solid var(--border-light)', boxShadow: 'var(--shadow-sm)',
+              }}>
+                {!isMe && <div style={{ fontSize: '0.7rem', fontWeight: 600, marginBottom: 2, color: isMe ? 'rgba(255,255,255,0.8)' : author?.color }}>{getDisplayName(author, nicknames)}</div>}
+                <div style={{ fontSize: '0.88rem', wordBreak: 'break-word' }}>{msg.text}</div>
+                <div style={{ fontSize: '0.62rem', marginTop: 3, opacity: 0.6, textAlign: 'right' }}>{timeAgo(msg.timestamp)}</div>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={bottomRef} />
+      </div>
+      <form onSubmit={handleSend} style={{ display: 'flex', gap: 8, padding: '8px 0', borderTop: '1px solid var(--border-light)', background: 'var(--bg)' }}>
+        <input
+          value={text} onChange={e => setText(e.target.value)}
+          placeholder="Type a message..."
+          style={{ flex: 1, padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 20, background: 'var(--bg-card)', color: 'var(--text)', fontFamily: 'var(--font)', fontSize: '0.88rem', outline: 'none' }}
+          onFocus={e => e.target.style.borderColor = 'var(--accent)'}
+          onBlur={e => e.target.style.borderColor = 'var(--border)'}
+        />
+        <button type="submit" disabled={sending || !text.trim()} className="btn btn-primary" style={{ borderRadius: 20, padding: '10px 16px' }}>
+          Send
+        </button>
+      </form>
     </div>
   );
 }

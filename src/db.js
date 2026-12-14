@@ -129,6 +129,16 @@ export async function setNickname(userId, nickname) {
   await setDoc(doc(db, 'settings', 'nicknames'), { [userId]: nickname }, { merge: true });
 }
 
+// ===== TEAM CHAT =====
+export function subscribeChat(cb) {
+  return onSnapshot(query(collection(db, 'chat'), orderBy('timestamp', 'desc')), (snap) => {
+    cb(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+  }, errFallback('chat', () => cb([])));
+}
+export async function sendChatMessage(msg) {
+  await addDoc(collection(db, 'chat'), { ...msg, timestamp: serverTimestamp() });
+}
+
 // ===== SETTINGS =====
 export function subscribeSettings(cb) {
   return onSnapshot(doc(db, 'settings', 'general'), (snap) => {

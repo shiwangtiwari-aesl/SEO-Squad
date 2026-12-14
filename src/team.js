@@ -13,7 +13,7 @@ const TEAM = [
   { id: 'tiaa', name: 'Tiaa Verma', short: 'TV', color: '#30b0c7', email: 'tiaaverma@aesl.in', level: 'exec', nickname: '' },
 ];
 
-export const HOLIDAYS = { '2026-12-25': 'Christmas', '2027-01-01': 'New Year' };
+export const HOLIDAYS = { '2026-12-25': 'Christmas Day', '2027-01-01': "New Year's Day" };
 
 export default TEAM;
 
@@ -62,7 +62,7 @@ export function isSunday(ds) { return new Date(ds + 'T12:00:00').getDay() === 0;
 export function isSaturday(ds) { return new Date(ds + 'T12:00:00').getDay() === 6; }
 export function isHoliday(ds) { return HOLIDAYS[ds] || null; }
 export function getAutoStatus(ds) {
-  if (isSunday(ds)) return { status: 'off', label: 'Off' };
+  if (isSunday(ds)) return { status: 'holiday', label: 'Holiday' };
   if (isSaturday(ds)) return { status: 'wfh', label: 'WFH (Sat)' };
   const h = isHoliday(ds);
   if (h) return { status: 'holiday', label: h };
