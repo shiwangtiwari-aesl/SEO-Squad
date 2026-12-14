@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './AuthContext';
+import { initNotifications, setBadge, requestNotifPermission, showBrowserNotif, playNotifSound } from './notifications';
 import TEAM, { getMember, getMemberByEmail, getManager, getMembers, getDisplayName, needsApproval, getApprovers, generateTaskId, getAutoStatus, isSunday, isSaturday, isHoliday, HOLIDAYS } from './team';
 import {
   subscribeTasks, addTask, updateTask, deleteTask, addTaskHistory, subscribeTaskHistory, addTaskComment, subscribeTaskComments,
@@ -88,18 +89,41 @@ export default function App() {
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 4000);
   }, []);
 
+  // Init service worker + ask for notification permission
+  useEffect(() => {
+    initNotifications();
+    requestNotifPermission();
+  }, []);
+
+  // Subscribe to Firestore
+  const prevNotifCount = useRef(0);
   useEffect(() => {
     const unsubs = [
       subscribeTasks(setTasks),
       subscribeMeetings(setMeetings),
       subscribeAttendance(setAtt),
-      subscribeNotifications(setNotifs),
+      subscribeNotifications((newNotifs) => {
+        setNotifs(newNotifs);
+        // Check for new notifications since last render
+        const myNew = newNotifs.filter(n => !n.read && (!n.forUsers || n.forUsers.length === 0 || n.forUsers.includes(me?.id)));
+        const count = myNew.length;
+        setBadge(count);
+        // If count increased, alert the user
+        if (count > prevNotifCount.current && prevNotifCount.current >= 0) {
+          const latest = myNew[0];
+          if (latest) {
+            playNotifSound();
+            showBrowserNotif('SEO Squad', latest.text);
+          }
+        }
+        prevNotifCount.current = count;
+      }),
       subscribeSettings(setSettings),
       subscribeNicknames(setNicknames),
       subscribeApprovals(setApprovals),
     ];
     return () => unsubs.forEach(u => u());
-  }, []);
+  }, [me?.id]);
 
   const notifRef = useRef();
   const userMenuRef = useRef();
@@ -177,7 +201,7 @@ export default function App() {
         </div>
         <div className="top-right">
           <div ref={notifRef} style={{ position: 'relative' }}>
-            <button className="icon-btn" onClick={(e) => { e.stopPropagation(); setShowNotifs(!showNotifs); if (!showNotifs) markNotifsRead(); }}>
+            <button className="icon-btn" onClick={(e) => { e.stopPropagation(); setShowNotifs(!showNotifs); if (!showNotifs) { markNotifsRead(); setBadge(0); prevNotifCount.current = 0; } }}>
               <span className="icon icon-sm"><IconBell /></span>
               {unreadCount > 0 && <span className="badge">{unreadCount}</span>}
             </button>
@@ -252,19 +276,20 @@ function DashboardPage({ tasks, attendance, settings, nicknames, approvals, me, 
   // Pending approvals for this user
   const myApprovals = approvals.filter(a => a.status === 'pending' && getApprovers(a.requestedBy).includes(me.id));
 
-  // Attendance summary
-  const attSummary = { wfo: 0, wfh: 0, leave: 0 };
+
+  const recent = [...tasks].sort((a, b) => (b.updatedAt?.toDate?.() || new Date(0)) - (a.updatedAt?.toDate?.() || new Date(0))).slice(0, 6);
+  const waLink = settings.whatsappLink;
+
+  // Group people by attendance status
+  const attGroups = { wfo: [], wfh: [], leave: [] };
   TEAM.forEach(m => {
     const auto = getAutoStatus(today);
     const manual = attendance[`${m.id}_${today}`];
     const s = auto ? auto.status : manual;
-    if (s === 'wfo') attSummary.wfo++;
-    else if (s === 'wfh') attSummary.wfh++;
-    else if (s === 'leave' || s === 'off' || s === 'holiday') attSummary.leave++;
+    if (s === 'wfo') attGroups.wfo.push(m);
+    else if (s === 'wfh') attGroups.wfh.push(m);
+    else if (s === 'leave' || s === 'off' || s === 'holiday') attGroups.leave.push(m);
   });
-
-  const recent = [...tasks].sort((a, b) => (b.updatedAt?.toDate?.() || new Date(0)) - (a.updatedAt?.toDate?.() || new Date(0))).slice(0, 6);
-  const waLink = settings.whatsappLink;
 
   return (
     <div>
@@ -274,21 +299,39 @@ function DashboardPage({ tasks, attendance, settings, nicknames, approvals, me, 
         {waLink && <span className="icon icon-sm"><IconExternal /></span>}
       </div>
 
-      <div className="section-head"><span className="section-title">Dashboard</span></div>
+      {/* Attendance section — first */}
+      <div className="section-head"><span className="section-title">Attendance</span></div>
+      <div className="stat-grid" style={{ marginBottom: 20 }}>
+        <div className="stat">
+          <div className="stat-num" style={{ color: 'var(--green)' }}>{attGroups.wfo.length}</div>
+          <div className="stat-label">In Office</div>
+          {attGroups.wfo.length > 0 && <div style={{ display: 'flex', justifyContent: 'center', gap: 4, marginTop: 8, flexWrap: 'wrap' }}>
+            {attGroups.wfo.map(m => <span key={m.id} className="avatar" title={m.name} style={{ background: m.color, width: 26, height: 26, fontSize: '0.6rem', cursor: 'default' }}>{m.short}</span>)}
+          </div>}
+        </div>
+        <div className="stat">
+          <div className="stat-num" style={{ color: 'var(--accent)' }}>{attGroups.wfh.length}</div>
+          <div className="stat-label">Work From Home</div>
+          {attGroups.wfh.length > 0 && <div style={{ display: 'flex', justifyContent: 'center', gap: 4, marginTop: 8, flexWrap: 'wrap' }}>
+            {attGroups.wfh.map(m => <span key={m.id} className="avatar" title={m.name} style={{ background: m.color, width: 26, height: 26, fontSize: '0.6rem', cursor: 'default' }}>{m.short}</span>)}
+          </div>}
+        </div>
+        <div className="stat">
+          <div className="stat-num" style={{ color: 'var(--red)' }}>{attGroups.leave.length}</div>
+          <div className="stat-label">Leave / Off</div>
+          {attGroups.leave.length > 0 && <div style={{ display: 'flex', justifyContent: 'center', gap: 4, marginTop: 8, flexWrap: 'wrap' }}>
+            {attGroups.leave.map(m => <span key={m.id} className="avatar" title={m.name} style={{ background: m.color, width: 26, height: 26, fontSize: '0.6rem', cursor: 'default' }}>{m.short}</span>)}
+          </div>}
+        </div>
+      </div>
 
-      {/* Task counts */}
+      {/* Dashboard section — task counts */}
+      <div className="section-head"><span className="section-title">Dashboard</span></div>
       <div className="stat-grid">
         <div className="stat"><div className="stat-num" style={{ color: 'var(--accent)' }}>{counts.todo}</div><div className="stat-label">To Do</div></div>
         <div className="stat"><div className="stat-num" style={{ color: 'var(--orange)' }}>{counts['in-progress']}</div><div className="stat-label">In Progress</div></div>
         <div className="stat"><div className="stat-num" style={{ color: 'var(--purple)' }}>{counts.review}</div><div className="stat-label">In Review</div></div>
         <div className="stat"><div className="stat-num" style={{ color: 'var(--green)' }}>{counts.done}</div><div className="stat-label">Done</div></div>
-      </div>
-
-      {/* Attendance summary */}
-      <div className="stat-grid" style={{ marginBottom: 20 }}>
-        <div className="stat"><div className="stat-num" style={{ color: 'var(--green)' }}>{attSummary.wfo}</div><div className="stat-label">In Office</div></div>
-        <div className="stat"><div className="stat-num" style={{ color: 'var(--accent)' }}>{attSummary.wfh}</div><div className="stat-label">WFH</div></div>
-        <div className="stat"><div className="stat-num" style={{ color: 'var(--red)' }}>{attSummary.leave}</div><div className="stat-label">Leave / Off</div></div>
       </div>
 
       {/* Pending approvals */}
