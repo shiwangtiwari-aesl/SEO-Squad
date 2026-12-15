@@ -862,11 +862,22 @@ function CalendarPage({ attendance, meetings, nicknames, me, isManager, onAttMod
   const now = new Date();
   const [calY, setCalY] = useState(now.getFullYear());
   const [calM, setCalM] = useState(now.getMonth());
+  const [selectedDate, setSelectedDate] = useState(null);
   const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  const days = ['S','M','T','W','T','F','S'];
+  const daysH = ['S','M','T','W','T','F','S'];
   const firstDay = new Date(calY, calM, 1).getDay();
   const daysInMonth = new Date(calY, calM + 1, 0).getDate();
   const today = todayStr();
+
+  // Get attendance for a specific date
+  const getDateAttendance = (ds) => {
+    const auto = getAutoStatus(ds);
+    if (auto) return TEAM.map(m => ({ m, status: auto.status, label: auto.label }));
+    return TEAM.map(m => {
+      const s = attendance[`${m.id}_${ds}`];
+      return { m, status: s || null, label: s === 'wfo' ? 'Office' : s === 'wfh' ? 'WFH' : s === 'leave' ? 'Leave' : 'Not updated' };
+    });
+  };
 
   return (
     <div>
@@ -878,37 +889,100 @@ function CalendarPage({ attendance, meetings, nicknames, me, isManager, onAttMod
       {tab === 'att' && (
         <>
           <div className="cal-nav">
-            <button className="btn-icon" onClick={() => { if (calM === 0) { setCalM(11); setCalY(calY - 1); } else setCalM(calM - 1); }}><span className="icon icon-sm"><IconChevronLeft /></span></button>
+            <button className="btn-icon" onClick={() => { if (calM === 0) { setCalM(11); setCalY(calY - 1); } else setCalM(calM - 1); setSelectedDate(null); }}><span className="icon icon-sm"><IconChevronLeft /></span></button>
             <span className="cal-month-label">{months[calM]} {calY}</span>
-            <button className="btn-icon" onClick={() => { if (calM === 11) { setCalM(0); setCalY(calY + 1); } else setCalM(calM + 1); }}><span className="icon icon-sm"><IconChevronRight /></span></button>
+            <button className="btn-icon" onClick={() => { if (calM === 11) { setCalM(0); setCalY(calY + 1); } else setCalM(calM + 1); setSelectedDate(null); }}><span className="icon icon-sm"><IconChevronRight /></span></button>
           </div>
-          <div className="section-title-sm" style={{ marginBottom: 8 }}>Today</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
-            {TEAM.map(m => {
-              const auto = getAutoStatus(today);
-              const manual = attendance[`${m.id}_${today}`];
-              const s = auto ? auto.status : manual;
-              const lbl = auto ? auto.label : (s === 'wfo' ? 'Office' : s === 'wfh' ? 'WFH' : s === 'leave' ? 'Leave' : '-');
-              const cls = s === 'wfo' ? 'chip-green' : (s === 'wfh' ? 'chip-blue' : (s === 'leave' || s === 'off' || s === 'holiday') ? 'chip-red' : 'chip-blue');
-              return (
-                <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', background: 'var(--bg-card)', border: '1px solid var(--border-light)', borderRadius: 16, fontSize: '0.78rem' }}>
-                  <span className="avatar" style={{ background: m.color, width: 20, height: 20, fontSize: '0.5rem' }}>{m.short}</span>
-                  {m.name.split(' ')[0]} <span className={`chip ${cls}`} style={{ fontSize: '0.65rem' }}>{lbl}</span>
+
+          {/* Date detail panel — shows when a date is clicked */}
+          {selectedDate && (() => {
+            const dateAtt = getDateAttendance(selectedDate);
+            const auto = getAutoStatus(selectedDate);
+            const wfo = dateAtt.filter(d => d.status === 'wfo');
+            const wfh = dateAtt.filter(d => d.status === 'wfh');
+            const leave = dateAtt.filter(d => d.status === 'leave' || d.status === 'holiday' || d.status === 'off');
+            const notUpdated = dateAtt.filter(d => !d.status);
+            const dateLabel = new Date(selectedDate + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+            return (
+              <div className="card" style={{ marginBottom: 14 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{dateLabel}</div>
+                  <button className="btn-icon" onClick={() => setSelectedDate(null)}><span className="icon icon-sm"><IconX /></span></button>
                 </div>
-              );
-            })}
-          </div>
+                {auto && <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 8 }}>{auto.label} — all team</div>}
+                {!auto && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {wfo.length > 0 && <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--green)', textTransform: 'uppercase', marginBottom: 4 }}>In Office ({wfo.length})</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{wfo.map(({ m }) => (
+                        <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.82rem' }}>
+                          <span className="avatar" style={{ background: m.color, width: 22, height: 22, fontSize: '0.55rem' }}>{m.short}</span>{m.name.split(' ')[0]}
+                        </div>
+                      ))}</div>
+                    </div>}
+                    {wfh.length > 0 && <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--accent)', textTransform: 'uppercase', marginBottom: 4 }}>Work From Home ({wfh.length})</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{wfh.map(({ m }) => (
+                        <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.82rem' }}>
+                          <span className="avatar" style={{ background: m.color, width: 22, height: 22, fontSize: '0.55rem' }}>{m.short}</span>{m.name.split(' ')[0]}
+                        </div>
+                      ))}</div>
+                    </div>}
+                    {leave.length > 0 && <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--red)', textTransform: 'uppercase', marginBottom: 4 }}>On Leave ({leave.length})</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{leave.map(({ m }) => (
+                        <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.82rem' }}>
+                          <span className="avatar" style={{ background: m.color, width: 22, height: 22, fontSize: '0.55rem' }}>{m.short}</span>{m.name.split(' ')[0]}
+                        </div>
+                      ))}</div>
+                    </div>}
+                    {notUpdated.length > 0 && <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 4 }}>Not Updated ({notUpdated.length})</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{notUpdated.map(({ m }) => (
+                        <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.82rem', color: 'var(--text-tertiary)' }}>
+                          <span className="avatar" style={{ background: m.color, width: 22, height: 22, fontSize: '0.55rem', opacity: 0.5 }}>{m.short}</span>{m.name.split(' ')[0]}
+                        </div>
+                      ))}</div>
+                    </div>}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Today summary */}
+          {!selectedDate && <>
+            <div className="section-title-sm" style={{ marginBottom: 8 }}>Today</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+              {TEAM.map(m => {
+                const auto = getAutoStatus(today);
+                const manual = attendance[`${m.id}_${today}`];
+                const s = auto ? auto.status : manual;
+                const lbl = auto ? auto.label : (s === 'wfo' ? 'Office' : s === 'wfh' ? 'WFH' : s === 'leave' ? 'Leave' : '-');
+                const cls = s === 'wfo' ? 'chip-green' : (s === 'wfh' ? 'chip-blue' : (s === 'leave' || s === 'off' || s === 'holiday') ? 'chip-red' : 'chip-blue');
+                return (
+                  <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', background: 'var(--bg-card)', border: '1px solid var(--border-light)', borderRadius: 16, fontSize: '0.78rem' }}>
+                    <span className="avatar" style={{ background: m.color, width: 20, height: 20, fontSize: '0.5rem' }}>{m.short}</span>
+                    {m.name.split(' ')[0]} <span className={`chip ${cls}`} style={{ fontSize: '0.65rem' }}>{lbl}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </>}
+
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-light)', borderRadius: 'var(--radius)', padding: 8, overflowX: 'auto' }}>
             <div className="cal-grid">
-              {days.map((d, i) => <div className="cal-hdr" key={i}>{d}</div>)}
+              {daysH.map((d, i) => <div className="cal-hdr" key={i}>{d}</div>)}
               {Array.from({ length: firstDay }).map((_, i) => <div className="cal-cell empty" key={`e${i}`} />)}
               {Array.from({ length: daysInMonth }).map((_, i) => {
                 const d = i + 1;
                 const ds = `${calY}-${String(calM + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
                 const isT = ds === today;
+                const isSel = ds === selectedDate;
                 const auto = getAutoStatus(ds);
                 return (
-                  <div className={`cal-cell${isT ? ' today' : ''}${auto?.status === 'holiday' ? ' cal-holiday' : ''}`} key={d}>
+                  <div className={`cal-cell${isT ? ' today' : ''}${auto?.status === 'holiday' ? ' cal-holiday' : ''}${isSel ? ' cal-selected' : ''}`} key={d}
+                    onClick={() => setSelectedDate(ds === selectedDate ? null : ds)} style={{ cursor: 'pointer' }}>
                     <div className="cal-num">{d}</div>
                     {auto?.status === 'holiday' && <span className="cal-tag leave" style={{ fontSize: '0.48rem' }}>{auto.label}</span>}
                     {auto?.status === 'wfh' && <span className="cal-tag wfh" style={{ fontSize: '0.48rem' }}>WFH</span>}
@@ -917,11 +991,10 @@ function CalendarPage({ attendance, meetings, nicknames, me, isManager, onAttMod
                       return people.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 1, marginTop: 1 }}>
                         {people.map(({ m, s }) => (
                           <span key={m.id} title={`${m.name} - ${s === 'wfo' ? 'Office' : s === 'wfh' ? 'WFH' : 'Leave'}`} style={{
-                            width: 14, height: 14, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                            fontSize: '0.4rem', fontWeight: 700, color: '#fff', cursor: 'default',
-                            background: m.color,
-                            border: `2px solid ${s === 'wfo' ? 'var(--green)' : s === 'wfh' ? 'var(--accent)' : 'var(--red)'}`,
-                          }}>{m.short[0]}</span>
+                            width: 16, height: 16, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: '0.38rem', fontWeight: 700, color: '#fff', cursor: 'pointer',
+                            background: s === 'wfo' ? 'var(--green)' : s === 'wfh' ? 'var(--accent)' : 'var(--red)',
+                          }}>{m.short}</span>
                         ))}
                       </div>;
                     })()}

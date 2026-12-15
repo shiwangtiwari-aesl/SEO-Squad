@@ -325,6 +325,7 @@ body {
 .cal-tag.leave { background: var(--red-bg); color: var(--red); }
 .cal-cell.cal-off { background: var(--bg); opacity: 0.5; }
 .cal-cell.cal-holiday { background: var(--red-bg); }
+.cal-cell.cal-selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(0,113,227,0.15); }
 
 /* Org tree */
 /* Org chart — SVG-based connectors */
