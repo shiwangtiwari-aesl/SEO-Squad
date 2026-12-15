@@ -9,8 +9,8 @@ const TEAM = [
   { id: 'kuldeep', name: 'Kuldeep Sharma', short: 'KS', color: '#34c759', email: 'kuldeepsharma@aesl.in', level: 'assistant', nickname: '' },
   { id: 'shiwang', name: 'Shiwang Tiwari', short: 'ST', color: '#5856d6', email: 'shiwangtiwari@aesl.in', level: 'senior', nickname: '' },
   { id: 'indrajeet', name: 'Indrajeet Sharma', short: 'IS', color: '#ff3b30', email: 'indrajeetsharma@aesl.in', level: 'senior', nickname: '' },
-  { id: 'anuj', name: 'Anuj Singhal', short: 'AS', color: '#ff9500', email: 'anujsinghal@aesl.in', level: 'exec', nickname: '' },
-  { id: 'jatin', name: 'Jatin Bola', short: 'JB', color: '#af52de', email: 'jatinbola@aesl.in', level: 'exec', nickname: '' },
+  { id: 'anuj', name: 'Anuj Singhal', short: 'AS', color: '#ff9500', email: 'anuj.apr957@aesl.in', level: 'exec', nickname: '' },
+  { id: 'jatin', name: 'Jatin Bhola', short: 'JB', color: '#af52de', email: 'jatin.bhola@aesl.in', level: 'exec', nickname: '' },
   { id: 'tiaa', name: 'Tiaa Verma', short: 'TV', color: '#30b0c7', email: 'tiaaverma@aesl.in', level: 'exec', nickname: '' },
 ];
 
