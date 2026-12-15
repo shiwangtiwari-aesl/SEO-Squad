@@ -30,12 +30,15 @@ function statusChip(s) {
 function timeAgo(ts) {
   if (!ts) return '';
   let d = ts.toDate ? ts.toDate() : typeof ts === 'string' ? new Date(ts) : ts;
-  const diff = Math.floor((new Date() - d) / 864e5);
-  if (diff === 0) return 'today';
-  if (diff === 1) return 'yesterday';
-  if (diff < 7) return diff + 'd ago';
-  if (diff < 30) return Math.floor(diff / 7) + 'w ago';
-  return d.toLocaleDateString();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterdayStart = new Date(todayStart); yesterdayStart.setDate(yesterdayStart.getDate() - 1);
+  if (d >= todayStart) return 'Today · ' + time;
+  if (d >= yesterdayStart) return 'Yesterday · ' + time;
+  const diff = Math.floor((now - d) / 864e5);
+  if (diff < 7) return diff + 'd ago · ' + time;
+  return d.toLocaleDateString() + ' · ' + time;
 }
 function todayStr() { return new Date().toISOString().split('T')[0]; }
 
@@ -544,7 +547,7 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
         <div className="modal-title">{isEdit ? 'Edit Task' : 'New Task'}</div>
         <form onSubmit={handleSubmit}>
           <div className="form-group"><label>Title</label><input className="form-input" value={title} onChange={e => setTitle(e.target.value)} required maxLength={120} /></div>
-          <div className="form-group"><label>Description</label><textarea className="form-input" value={desc} onChange={e => setDesc(e.target.value)} placeholder="What needs to be done..." style={{ minHeight: 70, resize: 'vertical' }} /></div>
+          <div className="form-group"><label>Description</label><MentionInput value={desc} onChange={setDesc} placeholder="What needs to be done... type @ to tag someone" /></div>
           <div className="form-group">
             <label>Assign To (hold Ctrl/Cmd to select multiple)</label>
             <select className="form-input" multiple value={assignees} onChange={e => setAssignees(Array.from(e.target.selectedOptions, o => o.value))} style={{ minHeight: 90 }}>
@@ -566,7 +569,8 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
 }
 
 // ===== @MENTION INPUT =====
-function MentionInput({ value, onChange, placeholder }) {
+// inputStyle: 'default' = textarea, 'chat' = rounded single-line input
+function MentionInput({ value, onChange, placeholder, inputStyle }) {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [filter, setFilter] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -577,8 +581,6 @@ function MentionInput({ value, onChange, placeholder }) {
     const pos = e.target.selectionStart;
     onChange(val);
     setCursorPos(pos);
-
-    // Check if user just typed @
     const beforeCursor = val.substring(0, pos);
     const atMatch = beforeCursor.match(/@(\w*)$/);
     if (atMatch) {
@@ -603,17 +605,31 @@ function MentionInput({ value, onChange, placeholder }) {
 
   const filtered = TEAM.filter(m => m.name.toLowerCase().includes(filter) || m.id.includes(filter));
 
+  const isChat = inputStyle === 'chat';
+
   return (
     <div style={{ position: 'relative' }}>
-      <textarea ref={inputRef} className="form-input" value={value} onChange={handleChange} placeholder={placeholder} style={{ minHeight: 50, resize: 'vertical' }} />
+      {isChat ? (
+        <input ref={inputRef} value={value} onChange={handleChange} placeholder={placeholder}
+          style={{ width: '100%', padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 20, background: 'var(--bg-card)', color: 'var(--text)', fontFamily: 'var(--font)', fontSize: '0.88rem', outline: 'none' }}
+          onFocus={e => e.target.style.borderColor = 'var(--accent)'}
+          onBlur={e => setTimeout(() => { e.target.style.borderColor = 'var(--border)'; }, 150)}
+        />
+      ) : (
+        <textarea ref={inputRef} className="form-input" value={value} onChange={handleChange} placeholder={placeholder}
+          style={{ minHeight: 50, resize: 'vertical' }}
+          onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+        />
+      )}
       {showSuggestions && filtered.length > 0 && (
         <div style={{
-          position: 'absolute', bottom: '100%', left: 0, right: 0, background: 'var(--bg-card)',
+          position: 'absolute', [isChat ? 'bottom' : 'top']: isChat ? '100%' : undefined, [isChat ? 'top' : 'bottom']: isChat ? undefined : '100%',
+          left: 0, right: 0, background: 'var(--bg-card)',
           border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', boxShadow: 'var(--shadow-lg)',
-          maxHeight: 180, overflowY: 'auto', zIndex: 10,
+          maxHeight: 200, overflowY: 'auto', zIndex: 20, marginBottom: isChat ? 0 : 4, marginTop: isChat ? 4 : 0,
         }}>
           {filtered.map(m => (
-            <button key={m.id} onClick={() => insertMention(m)} style={{
+            <button key={m.id} type="button" onMouseDown={(e) => { e.preventDefault(); insertMention(m); }} style={{
               width: '100%', padding: '8px 12px', border: 'none', background: 'none', textAlign: 'left',
               display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontFamily: 'var(--font)',
               fontSize: '0.85rem', color: 'var(--text)',
@@ -1105,15 +1121,11 @@ function ChatPage({ messages, me, nicknames, toast }) {
         })}
         <div ref={bottomRef} />
       </div>
-      <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, padding: '8px 0', borderTop: '1px solid var(--border-light)', background: 'var(--bg)', alignItems: 'center' }}>
+      <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, padding: '8px 0', borderTop: '1px solid var(--border-light)', background: 'var(--bg)', alignItems: 'flex-end' }}>
         <EmojiButton onSelect={(emoji) => setText(prev => prev + emoji)} />
-        <input
-          value={text} onChange={e => setText(e.target.value)}
-          placeholder="Type a message..."
-          style={{ flex: 1, padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 20, background: 'var(--bg-card)', color: 'var(--text)', fontFamily: 'var(--font)', fontSize: '0.88rem', outline: 'none' }}
-          onFocus={e => e.target.style.borderColor = 'var(--accent)'}
-          onBlur={e => e.target.style.borderColor = 'var(--border)'}
-        />
+        <div style={{ flex: 1 }}>
+          <MentionInput value={text} onChange={setText} placeholder="Type a message... @ to tag" inputStyle="chat" />
+        </div>
         <button type="submit" disabled={sending || !text.trim()} className="btn btn-primary" style={{ borderRadius: 20, padding: '10px 16px' }}>
           Send
         </button>
