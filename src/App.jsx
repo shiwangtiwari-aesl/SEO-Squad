@@ -23,6 +23,56 @@ const S_LABEL = { todo: 'To Do', 'in-progress': 'In Progress', review: 'In Revie
 const STATUSES = ['todo', 'in-progress', 'review', 'done'];
 const ALL_STATUSES = ['pending-approval', ...STATUSES];
 
+// ETA options in hours with human-readable labels
+const ETA_OPTIONS = [
+  { value: 1, label: '1 Hour' },
+  { value: 2, label: '2 Hours' },
+  { value: 4, label: '4 Hours' },
+  { value: 8, label: '8 Hours' },
+  { value: 12, label: '12 Hours' },
+  { value: 24, label: '24 Hours (1 Day)' },
+  { value: 48, label: '48 Hours (2 Days)' },
+  { value: 72, label: '72 Hours (3 Days)' },
+  { value: 120, label: '120 Hours (5 Days)' },
+  { value: 168, label: '168 Hours (1 Week)' },
+  { value: 336, label: '336 Hours (2 Weeks)' },
+];
+
+function formatETA(hours) {
+  if (!hours) return '-';
+  const h = Number(hours);
+  if (h < 24) return `${h}h`;
+  const days = Math.floor(h / 24);
+  const rem = h % 24;
+  if (rem === 0) return days === 1 ? '1 Day' : `${days} Days`;
+  return `${days}d ${rem}h`;
+}
+
+// Get the max ETA allowed for an assignee on a task (capped by owner/creator's ETA)
+function getMaxETA(task, memberId) {
+  const etas = task.assigneeETAs || {};
+  const owner = task.owner || task.createdBy;
+  const ownerETA = etas[owner];
+  if (ownerETA && memberId !== owner) return ownerETA;
+  return null; // no cap
+}
+
+// Compute overall task status from per-assignee statuses
+function computeOverallStatus(task) {
+  const statuses = task.assigneeStatuses;
+  if (!statuses || Object.keys(statuses).length === 0) return task.status;
+  const vals = Object.values(statuses);
+  if (vals.every(v => v === 'done')) return 'review'; // all done → owner reviews
+  if (vals.some(v => v === 'in-progress' || v === 'done')) return 'in-progress';
+  return 'todo';
+}
+
+// Get the effective owner of a task
+function getTaskOwner(task) {
+  if (task.owner) return task.owner;
+  return task.createdBy; // default owner is creator
+}
+
 function statusChip(s) {
   if (s === 'pending-approval') return 'chip-orange';
   return s === 'done' ? 'chip-green' : s === 'in-progress' ? 'chip-orange' : s === 'review' ? 'chip-blue' : 'chip-blue';
@@ -172,6 +222,8 @@ export default function App() {
     delete copiedTask.taskId;
     delete copiedTask.status;
     delete copiedTask.approvalStatus;
+    delete copiedTask.owner;
+    delete copiedTask.assigneeStatuses;
     setHasCopied(true);
     toast('Task copied');
   };
@@ -185,10 +237,11 @@ export default function App() {
       t.desc ? `\n${t.desc}` : '',
       `\n👤 Assigned to: ${assignees.map(a => a.name).join(', ')}`,
       `📝 Created by: ${creator?.name || 'Unknown'}`,
+      t.owner && (t.assignees || []).length > 1 ? `👑 Owner: ${getMember(t.owner)?.name || getMember(t.createdBy)?.name || 'Creator'}` : '',
       `📊 Status: ${S_LABEL[t.status] || t.status}`,
       `⚡ Priority: ${t.priority}`,
       t.deadline ? `📅 Deadline: ${t.deadline}` : '',
-      t.expectedTime ? `⏱ Expected: ${t.expectedTime}` : '',
+      t.assigneeETAs && Object.keys(t.assigneeETAs).length > 0 ? `⏱ ETAs: ${Object.entries(t.assigneeETAs).map(([id, h]) => `${getMember(id)?.name?.split(' ')[0] || id}: ${formatETA(h)}`).join(', ')}` : (t.expectedTime ? `⏱ Expected: ${t.expectedTime}` : ''),
       t.link ? `🔗 Link: ${t.link}` : '',
     ].filter(Boolean).join('\n');
     navigator.clipboard.writeText(text).then(() => toast('Task copied to clipboard — paste in WhatsApp')).catch(() => toast('Could not copy'));
@@ -386,12 +439,33 @@ function DashboardPage({ tasks, attendance, settings, nicknames, approvals, me, 
         </>
       )}
 
-      {overdue.length > 0 && (
-        <>
-          <div className="section-title-sm" style={{ color: 'var(--red)' }}><span className="icon icon-sm"><IconAlert /></span> Overdue</div>
-          {overdue.map(t => <TaskCard key={t.id} task={t} nicknames={nicknames} onClick={() => onOpenDetail(t)} />)}
-        </>
-      )}
+      {/* Attention required — overdue, no ETA set, ETA exceeded */}
+      {(() => {
+        const needsETA = myTasks.filter(t => t.status !== 'done' && t.status !== 'pending-approval' && (t.assignees || [t.assignee]).includes(me.id) && !(t.assigneeETAs || {})[me.id]);
+        const allAttention = [...overdue, ...needsETA.filter(t => !overdue.some(o => o.id === t.id))];
+        if (allAttention.length === 0) return null;
+        return <>
+          <div className="section-title-sm" style={{ color: 'var(--red)' }}><span className="icon icon-sm"><IconAlert /></span> Attention Required ({allAttention.length})</div>
+          {overdue.map(t => (
+            <div className="card" key={`od-${t.id}`} style={{ padding: '10px 14px', cursor: 'pointer', borderLeft: '3px solid var(--red)' }} onClick={() => onOpenDetail(t)}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="chip chip-red" style={{ fontSize: '0.62rem' }}>OVERDUE</span>
+                <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t.title}</span>
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>Deadline was {t.deadline} — update ETA or add a comment</div>
+            </div>
+          ))}
+          {needsETA.filter(t => !overdue.some(o => o.id === t.id)).map(t => (
+            <div className="card" key={`eta-${t.id}`} style={{ padding: '10px 14px', cursor: 'pointer', borderLeft: '3px solid var(--orange)' }} onClick={() => onOpenDetail(t)}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="chip chip-orange" style={{ fontSize: '0.62rem' }}>NO ETA</span>
+                <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>{t.title}</span>
+              </div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>Set your ETA to start working on this task</div>
+            </div>
+          ))}
+        </>;
+      })()}
 
       <div className="section-title-sm" style={{ marginTop: 18 }}><span className="icon icon-sm" style={{ color: 'var(--accent)' }}><IconActivity /></span> Recent Activity</div>
       {recent.map(t => {
@@ -430,11 +504,26 @@ function TaskCard({ task: t, nicknames, onClick }) {
       {t.desc && <div className="task-desc">{t.desc}</div>}
       <div className="task-meta">
         <span className="task-meta-item">
-          {assignees.slice(0, 3).map(a => <span key={a.id} className="avatar" style={{ background: a.color, width: 18, height: 18, fontSize: '0.5rem', marginRight: -4 }}>{a.short}</span>)}
+          {assignees.slice(0, 3).map(a => {
+            const aStatus = t.assigneeStatuses?.[a.id];
+            const isOwn = t.owner && t.owner === a.id && assignees.length > 1;
+            return <span key={a.id} className="avatar" style={{ background: a.color, width: 18, height: 18, fontSize: '0.5rem', marginRight: -4, border: isOwn ? '2px solid var(--accent)' : aStatus === 'done' ? '2px solid var(--green, #4caf50)' : 'none' }}>{a.short}</span>;
+          })}
           <span style={{ marginLeft: 6 }}>{assignees.map(a => a.name.split(' ')[0]).join(', ')}</span>
         </span>
+        {/* Per-assignee progress indicator */}
+        {t.assigneeStatuses && assignees.length > 1 && (
+          <span className="task-meta-item" style={{ fontSize: '0.7rem', color: 'var(--text-tertiary)' }}>
+            {Object.values(t.assigneeStatuses).filter(v => v === 'done').length}/{assignees.length} done
+          </span>
+        )}
         {t.deadline && <span className="task-meta-item"><span className="icon icon-sm"><IconCalendar /></span>{t.deadline}</span>}
-        {t.expectedTime && <span className="task-meta-item"><span className="icon icon-sm"><IconClock /></span>{t.expectedTime}</span>}
+        {t.assigneeETAs && Object.keys(t.assigneeETAs).length > 0 && (
+          <span className="task-meta-item"><span className="icon icon-sm"><IconClock /></span>
+            {Object.entries(t.assigneeETAs).map(([id, h]) => `${getMember(id)?.name?.split(' ')[0] || '?'}: ${formatETA(h)}`).join(', ')}
+          </span>
+        )}
+        {!t.assigneeETAs && (t.eta || t.expectedTime) && <span className="task-meta-item"><span className="icon icon-sm"><IconClock /></span>{t.eta || t.expectedTime}</span>}
       </div>
     </div>
   );
@@ -498,6 +587,7 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
   const [title, setTitle] = useState(task?.title || '');
   const [desc, setDesc] = useState(task?.desc || '');
   const [assignees, setAssignees] = useState(task?.assignees || (task?.assignee ? [task.assignee] : [TEAM[0].id]));
+  const [owner, setOwner] = useState(task?.owner || '');
   const [priority, setPriority] = useState(task?.priority || 'medium');
   const [deadline, setDeadline] = useState(task?.deadline || '');
   const [expectedTime, setExpectedTime] = useState(task?.expectedTime || '');
@@ -521,7 +611,15 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
         if (task.priority !== priority) changes.push(`Priority: ${task.priority} → ${priority}`);
         if (task.deadline !== deadline) changes.push(`Deadline: ${task.deadline || 'none'} → ${deadline || 'none'}`);
 
-        await updateTask(task.id, { title, desc, assignees, priority, deadline, expectedTime, link, emailLink, attachments: [...(task.attachments || []), ...fileNames] });
+        const updateData = { title, desc, assignees, priority, deadline, expectedTime, link, emailLink, attachments: [...(task.attachments || []), ...fileNames] };
+        if (assignees.length > 1) updateData.owner = owner || me.id;
+        else { updateData.owner = ''; }
+        const existingStatuses = task.assigneeStatuses || {};
+        const newStatuses = { ...existingStatuses };
+        assignees.forEach(aid => { if (!newStatuses[aid]) newStatuses[aid] = 'todo'; });
+        Object.keys(newStatuses).forEach(k => { if (!assignees.includes(k)) delete newStatuses[k]; });
+        if (Object.keys(newStatuses).length > 0) updateData.assigneeStatuses = newStatuses;
+        await updateTask(task.id, updateData);
         if (changes.length > 0) {
           await addTaskHistory(task.id, { editedBy: me.id, changes });
         }
@@ -532,7 +630,14 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
         const requiresApproval = assignees.some(aid => needsApproval(me.id, aid));
         const status = requiresApproval ? 'pending-approval' : 'todo';
 
-        const newTaskId = await addTask({ title, desc, assignees, createdBy: me.id, status, priority, deadline, expectedTime, link, emailLink, attachments: fileNames, taskId, approvalStatus: requiresApproval ? 'pending' : 'approved' });
+        const taskData = { title, desc, assignees, createdBy: me.id, status, priority, deadline, expectedTime, link, emailLink, attachments: fileNames, taskId, approvalStatus: requiresApproval ? 'pending' : 'approved' };
+        if (assignees.length > 1) {
+          taskData.owner = owner || me.id;
+          const initStatuses = {};
+          assignees.forEach(aid => { initStatuses[aid] = 'todo'; });
+          taskData.assigneeStatuses = initStatuses;
+        }
+        const newTaskId = await addTask(taskData);
 
         if (requiresApproval) {
           await createApproval({ taskFirebaseId: newTaskId, taskId, requestedBy: me.id, assignees });
@@ -563,6 +668,15 @@ function TaskModal({ task, onClose, toast, me, nicknames }) {
               {TEAM.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </div>
+          {assignees.length > 1 && (!isEdit || me.id === task?.createdBy || me.id === task?.owner) && (
+            <div className="form-group">
+              <label>Task Owner <span style={{ fontWeight: 400, color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>(optional — who finalizes this task)</span></label>
+              <select className="form-input" value={owner} onChange={e => setOwner(e.target.value)}>
+                <option value="">Creator ({(isEdit ? getMember(task?.createdBy)?.name?.split(' ')[0] : me.name.split(' ')[0]) || 'Me'})</option>
+                {assignees.map(aid => { const m = getMember(aid); return m ? <option key={aid} value={aid}>{m.name}</option> : null; })}
+              </select>
+            </div>
+          )}
           <div className="modal-row">
             <div className="form-group"><label>Priority</label><select className="form-input" value={priority} onChange={e => setPriority(e.target.value)}><option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option></select></div>
             <div className="form-group"><label>Deadline</label><input className="form-input" type="date" value={deadline} onChange={e => setDeadline(e.target.value)} /></div>
@@ -660,7 +774,8 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
   const today = todayStr();
   const over = t.deadline && t.deadline < today && t.status !== 'done';
   const canEdit = isManager || (t.assignees || [t.assignee]).includes(me.id) || t.createdBy === me.id;
-  const [status, setStatus] = useState(t.status);
+  const hasMultiAssignees = (t.assignees || []).length > 1 && t.assigneeStatuses;
+  const [status, setStatus] = useState(hasMultiAssignees && t.assigneeStatuses?.[me?.id] ? t.assigneeStatuses[me.id] : t.status);
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -674,13 +789,90 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
     return () => { unsub1(); unsub2(); };
   }, [t.id]);
 
+  const isMultiAssignee = (t.assignees || []).length > 1 && t.assigneeStatuses;
+  const taskOwner = getTaskOwner(t);
+  const amOwner = me.id === taskOwner;
+  const amAssignee = (t.assignees || [t.assignee]).includes(me.id);
+  const myAssigneeStatus = t.assigneeStatuses?.[me.id] || t.status;
+  const allAssigneesDone = isMultiAssignee && Object.values(t.assigneeStatuses).every(v => v === 'done');
+
   const handleUpdate = async () => {
+    // ETA required before moving to in-progress or done
+    const myETA = (t.assigneeETAs || {})[me.id];
+    if (amAssignee && !myETA && (status === 'in-progress' || status === 'done')) {
+      toast('Set your ETA first before changing status');
+      return;
+    }
+
+    // Confirmation prompt when owner/creator/manager tries to mark multi-assignee task as Done
+    // while not all assignees have completed their part
+    if (isMultiAssignee && status === 'done') {
+      const notDone = Object.entries(t.assigneeStatuses)
+        .filter(([id, s]) => s !== 'done')
+        .map(([id]) => getMember(id)?.name?.split(' ')[0] || id);
+      // If owner marks done and others haven't finished
+      if (amOwner && !allAssigneesDone) {
+        const confirmed = window.confirm(
+          `${notDone.join(', ')} ${notDone.length === 1 ? 'has' : 'have'} not completed their part yet.\n\nAre you sure you want to mark this task as Done?`
+        );
+        if (!confirmed) return;
+      }
+      // If creator/manager (non-assignee) marks done and others haven't finished
+      if (!amAssignee && (isManager || me.id === t.createdBy) && !allAssigneesDone) {
+        const confirmed = window.confirm(
+          `${notDone.join(', ')} ${notDone.length === 1 ? 'has' : 'have'} not completed their part yet.\n\nAre you sure you want to override and mark this task as Done?`
+        );
+        if (!confirmed) return;
+      }
+    }
+
     setSaving(true);
     try {
-      await updateTask(t.id, { status });
-      const notifUsers = [...(t.assignees || []), t.createdBy].filter(Boolean);
+      const updateData = {};
+      const notifUsers = [...(t.assignees || []), t.createdBy, taskOwner].filter(Boolean);
+
+      if (isMultiAssignee && amAssignee) {
+        // Per-assignee status update
+        const newStatuses = { ...t.assigneeStatuses, [me.id]: status };
+        updateData.assigneeStatuses = newStatuses;
+        // If owner selects "Done" via dropdown — finalize (already confirmed above)
+        if (status === 'done' && amOwner) {
+          Object.keys(newStatuses).forEach(k => { newStatuses[k] = 'done'; });
+          updateData.assigneeStatuses = newStatuses;
+          updateData.status = 'done';
+        } else {
+          // Compute overall status
+          const vals = Object.values(newStatuses);
+          if (status === 'done' && !amOwner) {
+            if (vals.every(v => v === 'done')) {
+              updateData.status = 'review';
+            } else {
+              updateData.status = 'in-progress';
+            }
+          } else if (vals.some(v => v === 'in-progress' || v === 'done')) {
+            updateData.status = 'in-progress';
+          } else {
+            updateData.status = 'todo';
+          }
+        }
+      } else if (isMultiAssignee && !amAssignee) {
+        // Non-assignee (creator/manager viewing) — already confirmed above if marking done
+        if (isManager || me.id === t.createdBy) {
+          updateData.status = status;
+          if (status === 'done') {
+            const finalStatuses = { ...t.assigneeStatuses };
+            Object.keys(finalStatuses).forEach(k => { finalStatuses[k] = 'done'; });
+            updateData.assigneeStatuses = finalStatuses;
+          }
+        }
+      } else {
+        // Single assignee — set overall status directly
+        updateData.status = status;
+      }
+
+      await updateTask(t.id, updateData);
+
       if (comment.trim()) {
-        // Parse @mentions
         const mentioned = [];
         const mentionRegex = /@(\w+)/g;
         let match;
@@ -691,18 +883,52 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
         await addTaskComment(t.id, { text: comment, by: me.id, status, mentions: mentioned });
         notifUsers.push(...mentioned);
       }
-      await addTaskHistory(t.id, { editedBy: me.id, changes: [`Status: ${S_LABEL[t.status]} → ${S_LABEL[status]}`] });
+
+      const statusLabel = isMultiAssignee && amAssignee && !amOwner && status === 'done'
+        ? `Done (${me.name.split(' ')[0]}'s part)` : S_LABEL[status];
+      await addTaskHistory(t.id, { editedBy: me.id, changes: [`Status: ${S_LABEL[myAssigneeStatus]} → ${statusLabel}`] });
+
       const unique = [...new Set(notifUsers)];
-      if (status === 'done') {
+      if (status === 'done' && (!isMultiAssignee || amOwner)) {
         await addNotification(`"${t.title}" marked Done by ${me.name.split(' ')[0]}`, unique);
         toast(`"${t.title}" completed!`);
+      } else if (status === 'done' && isMultiAssignee && !amOwner) {
+        await addNotification(`${me.name.split(' ')[0]} completed their part of "${t.title}"`, unique);
+        toast('Marked done from your end');
       } else {
         await addNotification(`"${t.title}" → ${S_LABEL[status]} by ${me.name.split(' ')[0]}`, unique);
         toast('Status updated');
       }
       setComment('');
       onClose();
-    } catch (err) { toast('Error updating'); }
+    } catch (err) { console.error(err); toast('Error updating'); }
+    setSaving(false);
+  };
+
+  // Owner finalize handler — only owner can mark task fully done
+  const handleFinalize = async () => {
+    // Check if everyone is actually done before finalizing
+    if (isMultiAssignee && !allAssigneesDone) {
+      const notDone = Object.entries(t.assigneeStatuses)
+        .filter(([id, s]) => s !== 'done')
+        .map(([id]) => getMember(id)?.name?.split(' ')[0] || id);
+      const confirmed = window.confirm(
+        `${notDone.join(', ')} ${notDone.length === 1 ? 'has' : 'have'} not completed their part yet.\n\nAre you sure you want to finalize this task as Done?`
+      );
+      if (!confirmed) return;
+    }
+    setSaving(true);
+    try {
+      const finalStatuses = { ...t.assigneeStatuses };
+      // Owner's own status becomes done too
+      if (finalStatuses[me.id]) finalStatuses[me.id] = 'done';
+      await updateTask(t.id, { status: 'done', assigneeStatuses: finalStatuses });
+      await addTaskHistory(t.id, { editedBy: me.id, changes: ['Task finalized by owner — marked Done'] });
+      const notifUsers = [...new Set([...(t.assignees || []), t.createdBy, taskOwner].filter(Boolean))];
+      await addNotification(`"${t.title}" finalized as Done by ${me.name.split(' ')[0]} (owner)`, notifUsers);
+      toast(`"${t.title}" completed!`);
+      onClose();
+    } catch (err) { toast('Error finalizing'); }
     setSaving(false);
   };
 
@@ -738,8 +964,17 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
         <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 14 }}>
           <div style={{ flex: 1, minWidth: 110 }}>
             <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Assigned To</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {assignees.map(a => <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.85rem' }}><span className="avatar" style={{ background: a.color, width: 20, height: 20, fontSize: '0.5rem' }}>{a.short}</span>{a.name}</div>)}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {assignees.map(a => {
+                const myStatus = t.assigneeStatuses?.[a.id];
+                const isOwnerPerson = getTaskOwner(t) === a.id;
+                return <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.85rem' }}>
+                  <span className="avatar" style={{ background: a.color, width: 20, height: 20, fontSize: '0.5rem' }}>{a.short}</span>
+                  <span>{a.name}</span>
+                  {isOwnerPerson && assignees.length > 1 && <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--accent)', background: 'var(--accent-light)', padding: '1px 5px', borderRadius: 4 }}>OWNER</span>}
+                  {myStatus && <span className={`chip ${statusChip(myStatus)}`} style={{ fontSize: '0.6rem' }}>{S_LABEL[myStatus] || myStatus}</span>}
+                </div>;
+              })}
             </div>
           </div>
           <div style={{ flex: 1, minWidth: 110 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Created By</div><div style={{ fontSize: '0.88rem' }}>{cr?.name || 'Unknown'}</div></div>
@@ -747,7 +982,7 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
 
         <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 14 }}>
           <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Deadline</div><div style={{ fontSize: '0.88rem', color: over ? 'var(--red)' : undefined, fontWeight: over ? 600 : undefined }}>{t.deadline || 'Not set'}</div></div>
-          <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>ETA</div><div style={{ fontSize: '0.88rem' }}>{t.eta || t.expectedTime || '-'}</div></div>
+          <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>ETA</div><div style={{ fontSize: '0.88rem' }}>{(t.assigneeETAs && t.assigneeETAs[me?.id]) ? formatETA(t.assigneeETAs[me.id]) : (t.eta || t.expectedTime || 'Not set')}</div></div>
           <div style={{ flex: 1 }}><div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Priority</div><div style={{ fontSize: '0.88rem', textTransform: 'capitalize' }}>{t.priority}</div></div>
         </div>
 
@@ -792,22 +1027,50 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
           {showHistory && history.length === 0 && <div style={{ fontSize: '0.78rem', color: 'var(--text-tertiary)', marginTop: 4 }}>No edit history</div>}
         </div>
 
-        {/* ETA — assignee sets their own ETA. Seniors can override if assigner is not manager. Execs cannot override. */}
-        {((t.assignees || [t.assignee]).includes(me.id) || canOverrideETA(me.id, t.createdBy)) && (
+        {/* Per-assignee ETA in hours */}
+        {((t.assignees || [t.assignee]).includes(me.id) || canOverrideETA(me.id, t.createdBy)) && t.status !== 'done' && (
           <div style={{ marginTop: 14 }}>
             <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>My ETA</div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <select className="form-input" style={{ width: 'auto', fontSize: '0.82rem' }} defaultValue={t.eta || ''} onChange={async (e) => {
-                await updateTask(t.id, { eta: e.target.value });
-                await addTaskHistory(t.id, { editedBy: me.id, changes: [`ETA set to ${e.target.value}`] });
-                toast('ETA updated');
-              }}>
-                <option value="">Set ETA...</option>
-                <option value="1h">1 Hour</option><option value="3h">3 Hours</option><option value="5h">5 Hours</option>
-                <option value="1d">1 Day</option><option value="2d">2 Days</option><option value="3d">3 Days</option><option value="5d">5 Days</option>
-                <option value="1w">1 Week</option><option value="2w">2 Weeks</option>
-              </select>
-              {t.eta && <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Current: {t.eta}</span>}
+              {(() => {
+                const myETA = (t.assigneeETAs || {})[me.id];
+                const maxETA = getMaxETA(t, me.id);
+                const options = maxETA ? ETA_OPTIONS.filter(o => o.value <= maxETA) : ETA_OPTIONS;
+                return <select className="form-input" style={{ width: 'auto', fontSize: '0.82rem' }} value={myETA || ''} onChange={async (e) => {
+                  const hours = Number(e.target.value);
+                  if (!hours) return;
+                  const newETAs = { ...(t.assigneeETAs || {}), [me.id]: hours };
+                  const updateData = { assigneeETAs: newETAs };
+                  // Auto in-progress when setting ETA
+                  if (isMultiAssignee && amAssignee && myAssigneeStatus === 'todo') {
+                    updateData.assigneeStatuses = { ...t.assigneeStatuses, [me.id]: 'in-progress' };
+                    updateData.status = 'in-progress';
+                  } else if (!isMultiAssignee && t.status === 'todo') {
+                    updateData.status = 'in-progress';
+                  }
+                  await updateTask(t.id, updateData);
+                  await addTaskHistory(t.id, { editedBy: me.id, changes: [`ETA set to ${formatETA(hours)}`] });
+                  toast('ETA updated — task In Progress');
+                }}>
+                  <option value="">Set ETA...</option>
+                  {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>;
+              })()}
+              {(t.assigneeETAs || {})[me.id] && <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Current: {formatETA((t.assigneeETAs || {})[me.id])}</span>}
+              {getMaxETA(t, me.id) && <span style={{ fontSize: '0.7rem', color: 'var(--orange)', fontWeight: 600 }}>Max: {formatETA(getMaxETA(t, me.id))}</span>}
+            </div>
+          </div>
+        )}
+
+        {/* Show all assignees' ETAs for visibility */}
+        {isMultiAssignee && Object.keys(t.assigneeETAs || {}).length > 0 && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', marginBottom: 3 }}>Team ETAs</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {Object.entries(t.assigneeETAs || {}).map(([id, h]) => {
+                const m = getMember(id);
+                return m ? <span key={id} style={{ fontSize: '0.78rem', background: 'var(--bg-secondary)', padding: '2px 8px', borderRadius: 4 }}>{m.name.split(' ')[0]}: {formatETA(h)}</span> : null;
+              })}
             </div>
           </div>
         )}
@@ -824,12 +1087,21 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
                 if (current.includes(newId)) { toast('Already assigned'); e.target.value = ''; return; }
                 const updated = [...current, newId];
                 const approval = needsApproval(me.id, newId);
+                // Initialize or update assigneeStatuses when adding assignee
+                const updateData = { assignees: updated };
+                if (updated.length > 1) {
+                  const existingStatuses = t.assigneeStatuses || {};
+                  const newStatuses = { ...existingStatuses };
+                  updated.forEach(aid => { if (!newStatuses[aid]) newStatuses[aid] = 'todo'; });
+                  updateData.assigneeStatuses = newStatuses;
+                  if (!t.owner) updateData.owner = t.createdBy;
+                }
                 if (approval) {
-                  await updateTask(t.id, { assignees: updated });
+                  await updateTask(t.id, updateData);
                   await createApproval({ taskFirebaseId: t.id, taskId: t.taskId, requestedBy: me.id, assignees: [newId] });
                   toast('Added — waiting for approval');
                 } else {
-                  await updateTask(t.id, { assignees: updated });
+                  await updateTask(t.id, updateData);
                   toast(`${getMember(newId)?.name.split(' ')[0]} added to task`);
                 }
                 await addTaskHistory(t.id, { editedBy: me.id, changes: [`Added ${getMember(newId)?.name} to assignees`] });
@@ -850,11 +1122,43 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
               <label>Add comment</label>
               <MentionInput value={comment} onChange={setComment} placeholder="Optional comment... type @ to tag someone" />
             </div>
+
+            {/* Multi-assignee: show per-assignee controls */}
+            {isMultiAssignee && amAssignee && t.status !== 'done' && (
+              <div style={{ marginBottom: 10, padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', fontSize: '0.82rem' }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Your status: <span className={`chip ${statusChip(myAssigneeStatus)}`} style={{ fontSize: '0.65rem' }}>{S_LABEL[myAssigneeStatus]}</span></div>
+                {myAssigneeStatus !== 'done' && <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                  {amOwner ? 'As the owner, you finalize this task after all assignees are done.' : 'Mark "Done" when your part is complete. The owner will finalize.'}
+                </div>}
+              </div>
+            )}
+
+            {/* Owner finalize banner — when all assignees done */}
+            {isMultiAssignee && amOwner && allAssigneesDone && t.status !== 'done' && (
+              <div style={{ marginBottom: 10, padding: '10px 14px', background: 'var(--green-bg, #e8f5e9)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--green, #4caf50)' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--green, #388e3c)', marginBottom: 4 }}>All assignees have completed their part</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: 8 }}>As the owner, review and finalize this task.</div>
+                <button className="btn btn-sm btn-primary" onClick={handleFinalize} disabled={saving} style={{ background: 'var(--green, #4caf50)' }}>
+                  <span className="icon icon-sm"><IconCheck /></span> Mark Task Complete
+                </button>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <select className="form-input" style={{ width: 'auto' }} value={status} onChange={e => setStatus(e.target.value)}>
-                {STATUSES.map(s => <option key={s} value={s}>{S_LABEL[s]}</option>)}
-              </select>
-              <button className="btn btn-sm btn-primary" onClick={handleUpdate} disabled={saving}>Update</button>
+              {isMultiAssignee && amAssignee ? (
+                <select className="form-input" style={{ width: 'auto' }} value={status} onChange={e => setStatus(e.target.value)}>
+                  <option value="todo">To Do</option>
+                  <option value="in-progress">In Progress</option>
+                  <option value="done">{amOwner ? 'Done' : 'Done (my part)'}</option>
+                </select>
+              ) : (
+                <select className="form-input" style={{ width: 'auto' }} value={status} onChange={e => setStatus(e.target.value)}>
+                  {STATUSES.map(s => <option key={s} value={s}>{S_LABEL[s]}</option>)}
+                </select>
+              )}
+              <button className="btn btn-sm btn-primary" onClick={handleUpdate} disabled={saving}>
+                {isMultiAssignee && amAssignee && status === 'done' && !amOwner ? 'Done from my end' : 'Update'}
+              </button>
               {(isManager || t.createdBy === me.id) && <button className="btn btn-sm btn-secondary" onClick={() => { onClose(); onEdit(t); }}><span className="icon icon-sm"><IconEdit /></span>Edit</button>}
               {isManager && <button className="btn btn-sm btn-danger" onClick={handleDelete}><span className="icon icon-sm"><IconTrash /></span>Delete</button>}
             </div>
@@ -1259,11 +1563,13 @@ function ExportModal({ tasks, me, isManager, nicknames, onClose, toast }) {
     let filtered = tasks.filter(t => { const c = t.created?.toDate ? t.created.toDate() : new Date(t.created || 0); const u = t.updatedAt?.toDate ? t.updatedAt.toDate() : new Date(t.updatedAt || 0); return c <= end && (u >= start || c >= start); });
     if (forMember) filtered = filtered.filter(t => (t.assignees || [t.assignee]).includes(forMember) || t.createdBy === forMember);
     if (!filtered.length) { toast('No tasks found'); return; }
-    const headers = ['Task ID','Title','Description','Assigned To','Created By','Status','Priority','Deadline','Expected Time','Created','Updated','Link'];
+    const headers = ['Task ID','Title','Description','Assigned To','Owner','Created By','Status','Priority','Deadline','ETAs','Created','Updated','Link'];
     const rows = filtered.map(t => {
       const a = (t.assignees || [t.assignee]).map(id => getMember(id)).filter(Boolean).map(m => m.name).join('; ');
       const cr = getMember(t.createdBy)?.name || '';
-      return [t.taskId||'',t.title||'',(t.desc||'').replace(/[\n,]/g,' '),a,cr,S_LABEL[t.status]||'',t.priority||'',t.deadline||'',t.expectedTime||'',t.created?.toDate?t.created.toDate().toLocaleDateString():'',t.updatedAt?.toDate?t.updatedAt.toDate().toLocaleDateString():'',t.link||''].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',');
+      const ow = t.owner ? (getMember(t.owner)?.name || '') : cr;
+      const etas = t.assigneeETAs ? Object.entries(t.assigneeETAs).map(([id, h]) => `${getMember(id)?.name?.split(' ')[0] || id}: ${formatETA(h)}`).join('; ') : (t.eta || t.expectedTime || '');
+      return [t.taskId||'',t.title||'',(t.desc||'').replace(/[\n,]/g,' '),a,ow,cr,S_LABEL[t.status]||'',t.priority||'',t.deadline||'',etas,t.created?.toDate?t.created.toDate().toLocaleDateString():'',t.updatedAt?.toDate?t.updatedAt.toDate().toLocaleDateString():'',t.link||''].map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',');
     });
     const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
