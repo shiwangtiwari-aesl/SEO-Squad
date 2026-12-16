@@ -224,6 +224,7 @@ export default function App() {
     delete copiedTask.approvalStatus;
     delete copiedTask.owner;
     delete copiedTask.assigneeStatuses;
+    delete copiedTask.assigneeETAs;
     setHasCopied(true);
     toast('Task copied');
   };
@@ -322,7 +323,7 @@ export default function App() {
 
       {/* Modals */}
       {taskModal !== null && <TaskModal task={taskModal} onClose={() => setTaskModal(null)} toast={toast} me={me} nicknames={nicknames} />}
-      {detailModal && <DetailModal task={detailModal} onClose={() => setDetailModal(null)} onEdit={(t) => { setDetailModal(null); setTaskModal(t); }} onCopy={copyTask} onShare={shareTask} me={me} isManager={isManager} isSenior={isSenior} nicknames={nicknames} toast={toast} />}
+      {detailModal && <DetailModal task={detailModal} tasks={tasks} onClose={() => setDetailModal(null)} onEdit={(t) => { setDetailModal(null); setTaskModal(t); }} onCopy={copyTask} onShare={shareTask} me={me} isManager={isManager} isSenior={isSenior} nicknames={nicknames} toast={toast} />}
       {meetModal && <MeetingModal onClose={() => setMeetModal(false)} toast={toast} />}
       {attModal && <AttendanceModal me={me} onClose={() => setAttModal(false)} toast={toast} />}
       {pwModal && <PasswordModal onClose={() => setPwModal(false)} toast={toast} />}
@@ -768,16 +769,22 @@ function MentionInput({ value, onChange, placeholder, inputStyle }) {
 }
 
 // ===== DETAIL MODAL =====
-function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager, isSenior, nicknames, toast }) {
+function DetailModal({ task: initialTask, tasks, onClose, onEdit, onCopy, onShare, me, isManager, isSenior, nicknames, toast }) {
+  // Use LIVE task from tasks array so updates (ETA, status) reflect immediately
+  const t = tasks.find(tk => tk.id === initialTask.id) || initialTask;
   const assignees = (t.assignees || [t.assignee]).map(id => getMember(id)).filter(Boolean);
   const cr = getMember(t.createdBy);
   const today = todayStr();
   const over = t.deadline && t.deadline < today && t.status !== 'done';
   const canEdit = isManager || (t.assignees || [t.assignee]).includes(me.id) || t.createdBy === me.id;
   const hasMultiAssignees = (t.assignees || []).length > 1 && t.assigneeStatuses;
-  const [status, setStatus] = useState(hasMultiAssignees && t.assigneeStatuses?.[me?.id] ? t.assigneeStatuses[me.id] : t.status);
+  const currentStatus = hasMultiAssignees && t.assigneeStatuses?.[me?.id] ? t.assigneeStatuses[me.id] : t.status;
+  const [status, setStatus] = useState(currentStatus);
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Sync status when live task data changes (e.g., after ETA auto-sets in-progress)
+  useEffect(() => { setStatus(currentStatus); }, [currentStatus]);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState([]);
   const [comments, setComments] = useState([]);
@@ -799,7 +806,8 @@ function DetailModal({ task: t, onClose, onEdit, onCopy, onShare, me, isManager,
   const handleUpdate = async () => {
     // ETA required before moving to in-progress or done
     const myETA = (t.assigneeETAs || {})[me.id];
-    if (amAssignee && !myETA && (status === 'in-progress' || status === 'done')) {
+    const hasOldETA = t.eta || t.expectedTime; // backward compat with old tasks
+    if (amAssignee && !myETA && !hasOldETA && (status === 'in-progress' || status === 'done')) {
       toast('Set your ETA first before changing status');
       return;
     }
