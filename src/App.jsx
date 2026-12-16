@@ -61,7 +61,15 @@ let copiedTask = null;
 
 export default function App() {
   const { teamMember, logout } = useAuth();
-  const [page, setPage] = useState('dash');
+  const validPages = ['dash', 'tasks', 'cal', 'chat', 'team'];
+  const getPageFromHash = () => { const h = window.location.hash.replace('#', ''); return validPages.includes(h) ? h : 'dash'; };
+  const [page, setPageState] = useState(getPageFromHash);
+  const setPage = (p) => { setPageState(p); window.location.hash = p; };
+  useEffect(() => {
+    const handler = () => setPageState(getPageFromHash());
+    window.addEventListener('hashchange', handler);
+    return () => window.removeEventListener('hashchange', handler);
+  }, []);
   const [tasks, setTasks] = useState([]);
   const [meetings, setMeetings] = useState([]);
   const [attendance, setAtt] = useState({});
@@ -435,12 +443,13 @@ function TaskCard({ task: t, nicknames, onClick }) {
 // ===== TASKS PAGE =====
 function TasksPage({ tasks, me, isManager, nicknames, onOpenDetail, onNewTask, onExport, hasCopied, onPaste, toast }) {
   const [viewMode, setViewMode] = useState('list');
-  const [fAssignee, setFAssignee] = useState('');
+  const [fAssignee, setFAssignee] = useState(me?.id || '');
   const [fStatus, setFStatus] = useState('');
   const [fPriority, setFPriority] = useState('');
   const [fSearch, setFSearch] = useState('');
 
-  let list = isManager ? tasks : tasks.filter(t => (t.assignees || [t.assignee]).includes(me.id) || t.createdBy === me.id);
+  // All team members can see all tasks — use filters to narrow down
+  let list = [...tasks];
   if (fAssignee) list = list.filter(t => (t.assignees || [t.assignee]).includes(fAssignee));
   if (fStatus) list = list.filter(t => t.status === fStatus);
   if (fPriority) list = list.filter(t => t.priority === fPriority);
@@ -462,7 +471,7 @@ function TasksPage({ tasks, me, isManager, nicknames, onOpenDetail, onNewTask, o
         </div>
       </div>
       <div className="filters">
-        <select value={fAssignee} onChange={e => setFAssignee(e.target.value)}><option value="">All Members</option>{TEAM.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+        <select value={fAssignee} onChange={e => setFAssignee(e.target.value)}><option value="">All Members</option>{TEAM.map(u => <option key={u.id} value={u.id}>{u.id === me?.id ? `${u.name} (Me)` : u.name}</option>)}</select>
         <select value={fStatus} onChange={e => setFStatus(e.target.value)}><option value="">All Status</option>{ALL_STATUSES.map(s => <option key={s} value={s}>{S_LABEL[s]}</option>)}</select>
         <select value={fPriority} onChange={e => setFPriority(e.target.value)}><option value="">All Priority</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
         <div style={{ position: 'relative', flex: 1, minWidth: 140 }}>
